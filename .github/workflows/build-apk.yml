@@ -1,0 +1,121 @@
+name: Build Release APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+  schedule:
+    - cron: '0 0 */5 * *'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+          cache: 'gradle'
+
+      - name: Restore persistent PKCS12 keystore cache (zero-secret fallback)
+        if: ${{ secrets.KEYSTORE_BASE64 == '' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            upload-key.jks
+            .ci-signing-env
+          key: eclipse-core-pkcs12-signing-v1
+
+      - name: Configure PKCS12 release signing
+        env:
+          SECRET_KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          SECRET_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SECRET_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${GITHUB_WORKSPACE}/upload-key.jks"
+
+          if [ -n "${SECRET_KEYSTORE_BASE64}" ]; then
+            echo "Using GitHub Secrets PKCS12 keystore."
+            echo "${SECRET_KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_FILE}"
+            STORE_PASS="${SECRET_KEYSTORE_PASSWORD}"
+            KEY_PASS="${SECRET_KEY_PASSWORD:-${SECRET_KEYSTORE_PASSWORD}}"
+            ACTIVE_ALIAS="${SECRET_KEY_ALIAS:-upload}"
+          else
+            if [ -f "${KEYSTORE_FILE}" ] && [ -f "${GITHUB_WORKSPACE}/.ci-signing-env" ]; then
+              echo "Using cached persistent PKCS12 keystore."
+              # shellcheck disable=SC1091
+              source "${GITHUB_WORKSPACE}/.ci-signing-env"
+              STORE_PASS="${CACHED_STORE_PASSWORD}"
+              KEY_PASS="${CACHED_KEY_PASSWORD}"
+              ACTIVE_ALIAS="upload"
+            else
+              echo "Generating persistent PKCS12 keystore (alias: upload)."
+              GEN_PASS="$(openssl rand -hex 24)"
+              keytool -genkeypair -v \
+                -storetype PKCS12 \
+                -keystore "${KEYSTORE_FILE}" \
+                -alias upload \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -storepass "${GEN_PASS}" \
+                -keypass "${GEN_PASS}" \
+                -dname "CN=Eclipse Core, OU=Eclipse, O=Rahul Debnath, C=IN"
+              printf "CACHED_STORE_PASSWORD='%s'\nCACHED_KEY_PASSWORD='%s'\n" "${GEN_PASS}" "${GEN_PASS}" > "${GITHUB_WORKSPACE}/.ci-signing-env"
+              chmod 600 "${GITHUB_WORKSPACE}/.ci-signing-env"
+              STORE_PASS="${GEN_PASS}"
+              KEY_PASS="${GEN_PASS}"
+              ACTIVE_ALIAS="upload"
+            fi
+          fi
+
+          echo "::add-mask::${STORE_PASS}"
+          echo "::add-mask::${KEY_PASS}"
+          echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "${GITHUB_ENV}"
+          echo "STORE_PASSWORD=${STORE_PASS}" >> "${GITHUB_ENV}"
+          echo "KEY_PASSWORD=${KEY_PASS}" >> "${GITHUB_ENV}"
+          echo "KEY_ALIAS=${ACTIVE_ALIAS}" >> "${GITHUB_ENV}"
+
+      - name: Build release APK
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare Eclipse-Core-latest.apk
+        run: |
+          set -euo pipefail
+          APK_PATH="$(find app/build/outputs/apk/release -maxdepth 2 -type f -name '*.apk' | head -n 1)"
+          if [ -z "${APK_PATH}" ]; then
+            echo "Release APK not found!"
+            exit 1
+          fi
+          cp "${APK_PATH}" Eclipse-Core-latest.apk
+          ls -lh Eclipse-Core-latest.apk
+
+      - name: Publish APK to GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="latest"
+          RELEASE_NOTES="Automated release build for Eclipse Core from \`${GITHUB_SHA::7}\`."
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" Eclipse-Core-latest.apk --clobber
+            gh release edit "${RELEASE_TAG}" --title "Eclipse Core (Latest)" --notes "${RELEASE_NOTES}" --latest
+          else
+            gh release create "${RELEASE_TAG}" Eclipse-Core-latest.apk \
+              --title "Eclipse Core (Latest)" \
+              --notes "${RELEASE_NOTES}" \
+              --latest
+          fi

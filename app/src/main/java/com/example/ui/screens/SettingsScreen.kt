@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -38,12 +41,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.GitHubRepoSettings
 import com.example.data.HIKARI_DECK_LIVE_URL
 import com.example.ui.EclipseUiState
@@ -411,6 +418,79 @@ fun SettingsScreen(
                 Icon(Icons.Filled.DeleteForever, contentDescription = null, tint = StatusRose, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(4.dp))
                 Text("Wipe Local Vault & Reset", color = StatusRose)
+            }
+        }
+
+        // About & Developer Credit Card
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_about_card"),
+            accentBorder = NeonCyan,
+            onClick = { onOpenUrl("https://github.com/debnathrahul18182112-lab") }
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "About",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = NeonCyan
+                )
+                StatusPill(
+                    text = "v1.0",
+                    color = NeonIndigo,
+                    leadingDot = false
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_eclipse_icon_1797184792302),
+                        contentDescription = "Eclipse Core emblem",
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .border(1.dp, NeonCyan.copy(alpha = 0.5f), CircleShape),
+                        contentScale = ContentScale.Crop
+                    )
+                    Column {
+                        Text(
+                            text = "Built by Rahul Debnath",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Zinc100
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "@debnathrahul18182112-lab",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = NeonCyan
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Eclipse Core • Developer Control Center",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Zinc400
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = "Open GitHub profile",
+                    tint = NeonCyan,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

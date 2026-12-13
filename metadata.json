@@ -1,0 +1,6 @@
+{
+  "name": "Eclipse Core",
+  "description": "Mobile-first Developer Control Center powered directly by the GitHub REST API for managing remote app configs, feature flags, dynamic labs, releases, and GitHub Actions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

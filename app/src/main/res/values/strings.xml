@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Eclipse Core</string>
+    <string name="brand_subtitle">DEVELOPER CONTROL CENTER</string>
+    <string name="lock_title_setup">Initialize Eclipse Core</string>
+    <string name="lock_title_unlock">Developer Lock</string>
+    <string name="publish_live_changes">Publish Live Changes</string>
+    <string name="hikari_deck_portal">Hikari-Deck Live Portal</string>
+</resources>

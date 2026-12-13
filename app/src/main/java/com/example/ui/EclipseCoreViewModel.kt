@@ -13,7 +13,13 @@ import com.example.data.EclipseConfigCodec
 import com.example.data.GitHubConfigRepo
 import com.example.data.GitHubRepoSettings
 import com.example.data.NoticeBanner
+import com.example.data.RepoFileSnapshot
+import com.example.data.VersionBumpSnapshot
 import com.example.data.WorkflowInfo
+import com.example.data.WorkflowRunInfo
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,7 +46,18 @@ data class RepoTelemetryState(
     val loadingWorkflows: Boolean = false,
     val workflows: List<WorkflowInfo> = emptyList(),
     val workflowsError: String? = null,
-    val triggeringWorkflowId: Long? = null
+    val triggeringWorkflowId: Long? = null,
+    val loadingRuns: Boolean = false,
+    val workflowRuns: List<WorkflowRunInfo> = emptyList(),
+    val runsError: String? = null,
+    val loadingVersionBump: Boolean = false,
+    val versionBump: VersionBumpSnapshot? = null,
+    val versionBumpError: String? = null,
+    val isCommittingBump: Boolean = false,
+    val loadingQuickFile: Boolean = false,
+    val quickFile: RepoFileSnapshot? = null,
+    val quickFileError: String? = null,
+    val isCommittingQuickFile: Boolean = false
 )
 
 data class EclipseUiState(
@@ -59,6 +76,8 @@ data class EclipseUiState(
     val syncStatus: SyncStatus = SyncStatus.LOCAL_PREVIEW,
     val syncMessage: String = "Local draft loaded. Connect a GitHub PAT to sync live.",
     val isPublishing: Boolean = false,
+    val isDetectingIcons: Boolean = false,
+    val hasAutoDetectedIconsOnce: Boolean = false,
     val lastPublishedRawUrl: String? = null,
     val lastCommitSha: String? = null,
     val lastCommitUrl: String? = null,
@@ -141,6 +160,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                         syncMessage = "Local preview mode active. Add a GitHub PAT in Settings to sync & publish."
                     )
                 }
+                maybeAutoDetectMissingIconsOnce()
             }
         }
     }
@@ -153,6 +173,8 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                 _uiState.update { it.copy(isUnlocked = true, lockError = null) }
                 if (hasToken) {
                     syncFromGitHub()
+                } else {
+                    maybeAutoDetectMissingIconsOnce()
                 }
             } else {
                 _uiState.update { it.copy(lockError = "Incorrect 4-digit PIN. Try again.") }
@@ -240,6 +262,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                             }
                         )
                     }
+                    maybeAutoDetectMissingIconsOnce()
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -358,6 +381,99 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
         updateApp(appId) { it.copy(maintenanceMode = enabled, maintenanceMessage = message) }
     }
 
+    fun updateForceUpdate(appId: String, minVersionCode: Int?, updateUrl: String) {
+        updateApp(appId) {
+            it.copy(
+                minVersionCode = minVersionCode?.takeIf { code -> code > 0 },
+                updateUrl = updateUrl.trim()
+            )
+        }
+    }
+
+    fun maybeAutoDetectMissingIconsOnce() {
+        val state = _uiState.value
+        if (state.hasAutoDetectedIconsOnce || state.isDetectingIcons) return
+        val anyMissing = state.config.apps.values.any { it.iconUrl.isBlank() && it.sourceRepo.isNotBlank() }
+        if (!anyMissing) {
+            _uiState.update { it.copy(hasAutoDetectedIconsOnce = true) }
+            return
+        }
+        _uiState.update { it.copy(hasAutoDetectedIconsOnce = true) }
+        autoDetectAllIcons(onlyMissing = true, silent = true)
+    }
+
+    fun autoDetectAllIcons(onlyMissing: Boolean = false, silent: Boolean = false) {
+        if (_uiState.value.isDetectingIcons) return
+        viewModelScope.launch {
+            val token = vault.readGitHubToken()
+            val owner = _uiState.value.repoSettings.owner
+            val branch = _uiState.value.repoSettings.branch
+            val targets = _uiState.value.config.apps.values.filter { app ->
+                app.sourceRepo.isNotBlank() && (!onlyMissing || app.iconUrl.isBlank())
+            }
+            if (targets.isEmpty()) {
+                if (!silent) {
+                    _uiState.update { it.copy(toastMessage = "All apps already have icon URLs configured.") }
+                }
+                return@launch
+            }
+            _uiState.update { it.copy(isDetectingIcons = true) }
+            val detectedPairs = coroutineScope {
+                targets.map { app ->
+                    async {
+                        val url = githubApi.detectAppIconUrl(
+                            owner = owner,
+                            sourceRepo = app.sourceRepo,
+                            branch = branch,
+                            token = token
+                        ).getOrNull()
+                        app.id to url
+                    }
+                }.awaitAll()
+            }
+            var updatedCount = 0
+            _uiState.update { state ->
+                val updatedMap = LinkedHashMap(state.config.apps)
+                detectedPairs.forEach { (appId, foundUrl) ->
+                    val existing = updatedMap[appId]
+                    if (existing != null && !foundUrl.isNullOrBlank() && existing.iconUrl != foundUrl) {
+                        updatedMap[appId] = existing.copy(iconUrl = foundUrl)
+                        updatedCount++
+                    }
+                }
+                state.copy(
+                    isDetectingIcons = false,
+                    config = if (updatedCount > 0) state.config.copy(apps = updatedMap) else state.config,
+                    hasUnsavedChanges = state.hasUnsavedChanges || updatedCount > 0,
+                    toastMessage = when {
+                        silent -> state.toastMessage
+                        updatedCount > 0 -> "Auto-detected $updatedCount app icon(s). Tap Publish Live to save."
+                        else -> "No new launcher icons found across repositories."
+                    }
+                )
+            }
+        }
+    }
+
+    fun detectSingleAppIcon(sourceRepo: String, onResult: (String?) -> Unit) {
+        val cleanRepo = sourceRepo.trim()
+        if (cleanRepo.isEmpty()) {
+            onResult(null)
+            return
+        }
+        viewModelScope.launch {
+            val token = vault.readGitHubToken()
+            val settings = _uiState.value.repoSettings
+            val url = githubApi.detectAppIconUrl(
+                owner = settings.owner,
+                sourceRepo = cleanRepo,
+                branch = settings.branch,
+                token = token
+            ).getOrNull()
+            onResult(url)
+        }
+    }
+
     fun updateNoticeBanner(appId: String, banner: NoticeBanner) {
         updateApp(appId) { it.copy(noticeBanner = banner) }
     }
@@ -452,6 +568,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
     fun refreshAppTelemetry(appId: String) {
         val app = _uiState.value.config.apps[appId] ?: return
         val owner = _uiState.value.repoSettings.owner
+        val branch = _uiState.value.repoSettings.branch
         viewModelScope.launch {
             val token = vault.readGitHubToken()
             updateTelemetry(appId) {
@@ -459,7 +576,11 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                     loadingRelease = true,
                     releaseError = null,
                     loadingWorkflows = true,
-                    workflowsError = null
+                    workflowsError = null,
+                    loadingRuns = true,
+                    runsError = null,
+                    loadingVersionBump = true,
+                    versionBumpError = null
                 )
             }
 
@@ -509,6 +630,225 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                     }
                 )
             }
+
+            launch {
+                val runsResult = githubApi.fetchRecentWorkflowRuns(
+                    owner = owner,
+                    sourceRepo = app.sourceRepo,
+                    token = token,
+                    perPage = 3
+                )
+                runsResult.fold(
+                    onSuccess = { runs ->
+                        updateTelemetry(appId) {
+                            it.copy(loadingRuns = false, workflowRuns = runs, runsError = null)
+                        }
+                    },
+                    onFailure = { err ->
+                        updateTelemetry(appId) {
+                            it.copy(
+                                loadingRuns = false,
+                                runsError = err.message ?: "Unable to fetch workflow runs."
+                            )
+                        }
+                    }
+                )
+            }
+
+            launch {
+                val bumpResult = githubApi.fetchVersionBumpSnapshot(
+                    owner = owner,
+                    sourceRepo = app.sourceRepo,
+                    branch = branch,
+                    token = token
+                )
+                bumpResult.fold(
+                    onSuccess = { snap ->
+                        updateTelemetry(appId) {
+                            it.copy(loadingVersionBump = false, versionBump = snap, versionBumpError = null)
+                        }
+                    },
+                    onFailure = { err ->
+                        updateTelemetry(appId) {
+                            it.copy(
+                                loadingVersionBump = false,
+                                versionBumpError = err.message ?: "Unable to read app/build.gradle.kts."
+                            )
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    fun refreshWorkflowRuns(appId: String) {
+        val app = _uiState.value.config.apps[appId] ?: return
+        val owner = _uiState.value.repoSettings.owner
+        viewModelScope.launch {
+            val token = vault.readGitHubToken()
+            updateTelemetry(appId) { it.copy(loadingRuns = true, runsError = null) }
+            val result = githubApi.fetchRecentWorkflowRuns(owner, app.sourceRepo, token, perPage = 3)
+            result.fold(
+                onSuccess = { runs ->
+                    updateTelemetry(appId) { it.copy(loadingRuns = false, workflowRuns = runs, runsError = null) }
+                },
+                onFailure = { err ->
+                    updateTelemetry(appId) { it.copy(loadingRuns = false, runsError = err.message ?: "Unable to fetch runs.") }
+                }
+            )
+        }
+    }
+
+    fun commitVersionBumpAndRelease(
+        appId: String,
+        nextVersionCode: Int,
+        nextVersionName: String,
+        releaseNotes: String
+    ) {
+        val app = _uiState.value.config.apps[appId] ?: return
+        val snapshot = _uiState.value.telemetryByAppId[appId]?.versionBump ?: return
+        val settings = _uiState.value.repoSettings
+        viewModelScope.launch {
+            val token = vault.readGitHubToken()
+            if (token.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(toastMessage = "Add a GitHub PAT with 'repo' scope in Settings to publish releases.")
+                }
+                return@launch
+            }
+            updateTelemetry(appId) { it.copy(isCommittingBump = true, versionBumpError = null) }
+            val result = githubApi.commitVersionBumpAndRelease(
+                owner = settings.owner,
+                sourceRepo = app.sourceRepo,
+                branch = settings.branch,
+                token = token,
+                snapshot = snapshot,
+                nextVersionCode = nextVersionCode,
+                nextVersionName = nextVersionName,
+                releaseNotes = releaseNotes
+            )
+            result.fold(
+                onSuccess = { updatedSnap ->
+                    updateTelemetry(appId) {
+                        it.copy(
+                            isCommittingBump = false,
+                            versionBump = updatedSnap,
+                            versionBumpError = null
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            toastMessage = "Committed v${updatedSnap.currentVersionName} (${updatedSnap.currentVersionCode}) to ${app.sourceRepo}. GitHub Actions build started!"
+                        )
+                    }
+                    refreshWorkflowRuns(appId)
+                },
+                onFailure = { err ->
+                    updateTelemetry(appId) {
+                        it.copy(
+                            isCommittingBump = false,
+                            versionBumpError = err.message ?: "Failed to commit version bump."
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(toastMessage = err.message ?: "Version bump failed.")
+                    }
+                }
+            )
+        }
+    }
+
+    fun loadQuickRepoFile(appId: String, path: String) {
+        val app = _uiState.value.config.apps[appId] ?: return
+        val settings = _uiState.value.repoSettings
+        viewModelScope.launch {
+            val token = vault.readGitHubToken()
+            updateTelemetry(appId) { it.copy(loadingQuickFile = true, quickFileError = null) }
+            val result = githubApi.fetchRepoFile(
+                owner = settings.owner,
+                repo = app.sourceRepo,
+                path = path,
+                branch = settings.branch,
+                token = token
+            )
+            result.fold(
+                onSuccess = { snap ->
+                    updateTelemetry(appId) {
+                        it.copy(
+                            loadingQuickFile = false,
+                            quickFile = snap,
+                            quickFileError = if (!snap.exists) "${snap.path} does not exist yet — save to create it." else null
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    updateTelemetry(appId) {
+                        it.copy(
+                            loadingQuickFile = false,
+                            quickFileError = err.message ?: "Unable to load $path."
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun commitQuickRepoFile(appId: String, path: String, content: String, commitMessage: String) {
+        val app = _uiState.value.config.apps[appId] ?: return
+        val settings = _uiState.value.repoSettings
+        val existingSha = _uiState.value.telemetryByAppId[appId]?.quickFile
+            ?.takeIf { it.path == path }
+            ?.sha
+        viewModelScope.launch {
+            val token = vault.readGitHubToken()
+            if (token.isNullOrBlank()) {
+                _uiState.update {
+                    it.copy(toastMessage = "Add a GitHub PAT with 'repo' scope in Settings to commit files.")
+                }
+                return@launch
+            }
+            updateTelemetry(appId) { it.copy(isCommittingQuickFile = true, quickFileError = null) }
+            val result = githubApi.commitRepoFile(
+                owner = settings.owner,
+                repo = app.sourceRepo,
+                path = path,
+                content = content,
+                currentSha = existingSha,
+                branch = settings.branch,
+                commitMessage = commitMessage.ifBlank { "Update $path from Eclipse Core" },
+                token = token
+            )
+            result.fold(
+                onSuccess = { published ->
+                    updateTelemetry(appId) {
+                        it.copy(
+                            isCommittingQuickFile = false,
+                            quickFile = RepoFileSnapshot(
+                                path = path,
+                                content = content,
+                                sha = published.newSha,
+                                exists = true
+                            ),
+                            quickFileError = null
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(toastMessage = "Committed $path to ${app.sourceRepo} (${published.commitSha.take(7)})")
+                    }
+                    refreshWorkflowRuns(appId)
+                },
+                onFailure = { err ->
+                    updateTelemetry(appId) {
+                        it.copy(
+                            isCommittingQuickFile = false,
+                            quickFileError = err.message ?: "Commit failed."
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(toastMessage = err.message ?: "Failed to commit $path.")
+                    }
+                }
+            )
         }
     }
 
@@ -537,6 +877,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                     _uiState.update {
                         it.copy(toastMessage = "Triggered '${workflow.name}' on ${app.sourceRepo} ($branchRef)")
                     }
+                    refreshWorkflowRuns(appId)
                 },
                 onFailure = { err ->
                     _uiState.update {

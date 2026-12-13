@@ -65,8 +65,11 @@ data class AppRemoteProfile(
     val name: String,
     val sourceRepo: String,
     val releaseRepo: String,
+    val iconUrl: String = "",
     val maintenanceMode: Boolean = false,
     val maintenanceMessage: String = "Scheduled maintenance in progress. Please check back shortly.",
+    val minVersionCode: Int? = null,
+    val updateUrl: String = "",
     val noticeBanner: NoticeBanner = NoticeBanner(),
     val featureFlags: Map<String, Boolean> = linkedMapOf(
         "show_labs_tab" to true,
@@ -106,6 +109,45 @@ data class WorkflowInfo(
     val path: String,
     val state: String,
     val htmlUrl: String
+)
+
+data class WorkflowRunInfo(
+    val id: Long,
+    val name: String,
+    val displayTitle: String,
+    val status: String,
+    val conclusion: String,
+    val createdAt: String,
+    val updatedAt: String,
+    val htmlUrl: String,
+    val headBranch: String,
+    val headSha: String
+) {
+    val effectiveState: String
+        get() = when {
+            status.equals("completed", ignoreCase = true) && conclusion.isNotBlank() -> conclusion.lowercase(Locale.US)
+            status.isNotBlank() -> status.lowercase(Locale.US)
+            else -> "unknown"
+        }
+}
+
+data class RepoFileSnapshot(
+    val path: String,
+    val content: String,
+    val sha: String?,
+    val exists: Boolean
+)
+
+data class VersionBumpSnapshot(
+    val gradlePath: String = "app/build.gradle.kts",
+    val gradleContent: String = "",
+    val gradleSha: String? = null,
+    val currentVersionCode: Int? = null,
+    val currentVersionName: String = "",
+    val remoteJsonContent: String = "",
+    val remoteJsonSha: String? = null,
+    val remoteJsonExists: Boolean = false,
+    val currentReleaseNotes: String = ""
 )
 
 fun currentIsoTimestamp(): String {
@@ -210,8 +252,17 @@ object EclipseConfigCodec {
             appObj.put("name", app.name)
             appObj.put("sourceRepo", app.sourceRepo)
             appObj.put("releaseRepo", app.releaseRepo)
+            if (app.iconUrl.isNotBlank()) {
+                appObj.put("iconUrl", app.iconUrl)
+            }
             appObj.put("maintenanceMode", app.maintenanceMode)
             appObj.put("maintenanceMessage", app.maintenanceMessage)
+            if (app.minVersionCode != null && app.minVersionCode > 0) {
+                appObj.put("minVersionCode", app.minVersionCode)
+            }
+            if (app.updateUrl.isNotBlank()) {
+                appObj.put("updateUrl", app.updateUrl)
+            }
 
             val noticeObj = JSONObject()
             noticeObj.put("enabled", app.noticeBanner.enabled)
@@ -318,16 +369,22 @@ object EclipseConfigCodec {
                 }
 
                 val id = appObj.optString("id", appKey).ifBlank { appKey }
+                val minCodeRaw = if (appObj.has("minVersionCode") && !appObj.isNull("minVersionCode")) {
+                    appObj.optInt("minVersionCode", 0).takeIf { it > 0 }
+                } else null
                 appsMap[id] = AppRemoteProfile(
                     id = id,
                     name = appObj.optString("name", id),
                     sourceRepo = appObj.optString("sourceRepo", ""),
                     releaseRepo = appObj.optString("releaseRepo", ""),
+                    iconUrl = appObj.optString("iconUrl", ""),
                     maintenanceMode = appObj.optBoolean("maintenanceMode", false),
                     maintenanceMessage = appObj.optString(
                         "maintenanceMessage",
                         "Scheduled maintenance in progress. Please check back shortly."
                     ),
+                    minVersionCode = minCodeRaw,
+                    updateUrl = appObj.optString("updateUrl", ""),
                     noticeBanner = notice,
                     featureFlags = flags,
                     remoteVariables = vars,

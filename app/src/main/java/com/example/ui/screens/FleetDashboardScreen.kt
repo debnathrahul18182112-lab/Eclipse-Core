@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,6 +69,7 @@ import com.example.ui.SyncStatus
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.ObsidianTextField
+import com.example.ui.components.RemoteAppIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.parseHexColorOrNull
@@ -91,6 +94,8 @@ fun FleetDashboardScreen(
     onSearchChange: (String) -> Unit,
     onSelectApp: (String) -> Unit,
     onAddApp: (AppRemoteProfile) -> Unit,
+    onAutoDetectAllIcons: () -> Unit,
+    onDetectSingleIcon: (String, (String?) -> Unit) -> Unit,
     onSyncNow: () -> Unit,
     onLockNow: () -> Unit,
     onOpenUrl: (String) -> Unit,
@@ -229,7 +234,7 @@ fun FleetDashboardScreen(
             }
         }
 
-        // Section Header + Search + Add App
+        // Section Header + Auto-Detect Icons + Search + Add App
         item(key = "fleet_controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 SectionHeader(
@@ -244,6 +249,44 @@ fun FleetDashboardScreen(
                         )
                     }
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onAutoDetectAllIcons,
+                        enabled = !uiState.isDetectingIcons,
+                        modifier = Modifier.testTag("auto_detect_all_icons_button")
+                    ) {
+                        if (uiState.isDetectingIcons) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = NeonCyan
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = NeonCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (uiState.isDetectingIcons) "Detecting Icons..." else "Auto-Detect All Icons",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = NeonCyan
+                        )
+                    }
+                    val detectedCount = allApps.count { it.iconUrl.isNotBlank() }
+                    Text(
+                        text = "$detectedCount/${allApps.size} icons linked",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Zinc500
+                    )
+                }
                 ObsidianTextField(
                     value = uiState.searchQuery,
                     onValueChange = onSearchChange,
@@ -290,6 +333,7 @@ fun FleetDashboardScreen(
     if (showAddAppDialog) {
         AppProfileEditorDialog(
             existing = null,
+            onDetectIcon = onDetectSingleIcon,
             onDismiss = { showAddAppDialog = false },
             onSave = { newProfile ->
                 onAddApp(newProfile)
@@ -522,24 +566,14 @@ private fun AppFleetCard(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                // Monogram Icon Badge
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(accentColor.copy(alpha = 0.14f))
-                        .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = app.name.take(2).uppercase(),
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontFamily = JetBrainsMonoFontFamily,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        color = accentColor
-                    )
-                }
+                // Original App Icon (with graceful fallback)
+                RemoteAppIcon(
+                    iconUrl = app.iconUrl,
+                    appName = app.name,
+                    accentColor = accentColor,
+                    size = 46.dp,
+                    cornerRadius = 14.dp
+                )
 
                 Column(modifier = Modifier.weight(1f)) {
                     Row(
@@ -614,6 +648,13 @@ private fun AppFleetCard(
                     color = StatusAmber
                 )
             }
+            if (app.minVersionCode != null && app.minVersionCode > 0) {
+                MiniBadgeChip(
+                    icon = Icons.Filled.SystemUpdate,
+                    label = "Min v${app.minVersionCode}",
+                    color = StatusRose
+                )
+            }
         }
     }
 }
@@ -650,6 +691,7 @@ private fun MiniBadgeChip(
 @Composable
 fun AppProfileEditorDialog(
     existing: AppRemoteProfile?,
+    onDetectIcon: ((String, (String?) -> Unit) -> Unit)? = null,
     onDismiss: () -> Unit,
     onSave: (AppRemoteProfile) -> Unit
 ) {
@@ -657,6 +699,8 @@ fun AppProfileEditorDialog(
     var name by remember(existing) { mutableStateOf(existing?.name.orEmpty()) }
     var sourceRepo by remember(existing) { mutableStateOf(existing?.sourceRepo.orEmpty()) }
     var releaseRepo by remember(existing) { mutableStateOf(existing?.releaseRepo.orEmpty()) }
+    var iconUrl by remember(existing) { mutableStateOf(existing?.iconUrl.orEmpty()) }
+    var detectingIcon by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -667,12 +711,14 @@ fun AppProfileEditorDialog(
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = if (existing == null) Icons.Filled.Add else Icons.Filled.Build,
-                    contentDescription = null,
-                    tint = NeonCyan
+                RemoteAppIcon(
+                    iconUrl = iconUrl,
+                    appName = name.ifBlank { id.ifBlank { "EC" } },
+                    accentColor = NeonCyan,
+                    size = 36.dp,
+                    cornerRadius = 10.dp
                 )
                 Text(if (existing == null) "Add App Profile" else "Edit App Profile")
             }
@@ -718,6 +764,48 @@ fun AppProfileEditorDialog(
                     placeholder = "e.g. AKARI-RELEASE",
                     monospace = true
                 )
+                ObsidianTextField(
+                    value = iconUrl,
+                    onValueChange = {
+                        iconUrl = it
+                        error = null
+                    },
+                    label = "Icon URL (auto-detected or custom override)",
+                    placeholder = "https://raw.githubusercontent.com/...",
+                    monospace = true,
+                    trailingIcon = if (onDetectIcon != null) {
+                        {
+                            IconButton(
+                                enabled = !detectingIcon && sourceRepo.isNotBlank(),
+                                onClick = {
+                                    detectingIcon = true
+                                    onDetectIcon(sourceRepo.trim()) { detected ->
+                                        detectingIcon = false
+                                        if (!detected.isNullOrBlank()) {
+                                            iconUrl = detected
+                                        } else {
+                                            error = "No launcher icon found in ${sourceRepo.trim()}."
+                                        }
+                                    }
+                                }
+                            ) {
+                                if (detectingIcon) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = NeonCyan
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = "Auto-detect icon from Source Repo",
+                                        tint = NeonCyan
+                                    )
+                                }
+                            }
+                        }
+                    } else null
+                )
                 if (!error.isNullOrBlank()) {
                     Text(
                         text = error.orEmpty(),
@@ -742,12 +830,14 @@ fun AppProfileEditorDialog(
                         id = cleanId,
                         name = cleanName,
                         sourceRepo = cleanSource,
-                        releaseRepo = cleanRelease
+                        releaseRepo = cleanRelease,
+                        iconUrl = iconUrl.trim()
                     ) ?: AppRemoteProfile(
                         id = cleanId,
                         name = cleanName,
                         sourceRepo = cleanSource,
-                        releaseRepo = cleanRelease
+                        releaseRepo = cleanRelease,
+                        iconUrl = iconUrl.trim()
                     )
                     onSave(updated)
                 }

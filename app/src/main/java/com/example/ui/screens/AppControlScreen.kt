@@ -71,6 +71,7 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.NeonSwitch
 import com.example.ui.components.ObsidianTextField
+import com.example.ui.components.RemoteAppIcon
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.parseHexColorOrNull
@@ -90,26 +91,30 @@ import com.example.ui.theme.Zinc500
 import com.example.ui.theme.Zinc800
 
 private enum class ControlSection(val label: String, val icon: ImageVector) {
-    STATUS("Status", Icons.Filled.Build),
+    STATUS("Status & Update", Icons.Filled.Build),
     NOTICE("Notice", Icons.Filled.Campaign),
     FLAGS("Flags", Icons.Filled.Flag),
     VARIABLES("Variables", Icons.Filled.Tune),
     LABS("Dynamic Labs", Icons.Filled.Science),
-    RELEASES("Releases & CI", Icons.Filled.RocketLaunch)
+    RELEASES("Releases & Build", Icons.Filled.RocketLaunch)
 }
 
 @Composable
 fun AppControlScreen(
     app: AppRemoteProfile,
+    allApps: List<AppRemoteProfile>,
     owner: String,
     defaultBranch: String,
     hasTokenConfigured: Boolean,
     telemetry: RepoTelemetryState,
     bottomContentPadding: Dp,
     onBack: () -> Unit,
+    onSelectApp: (String) -> Unit,
     onEditProfile: (AppRemoteProfile) -> Unit,
+    onDetectSingleIcon: (String, (String?) -> Unit) -> Unit,
     onDeleteProfile: () -> Unit,
     onUpdateMaintenance: (Boolean, String) -> Unit,
+    onUpdateForceUpdate: (Int?, String) -> Unit,
     onUpdateNotice: (NoticeBanner) -> Unit,
     onSetFlag: (String, Boolean) -> Unit,
     onDeleteFlag: (String) -> Unit,
@@ -119,6 +124,10 @@ fun AppControlScreen(
     onToggleLab: (String, Boolean) -> Unit,
     onDeleteLab: (String) -> Unit,
     onRefreshTelemetry: () -> Unit,
+    onRefreshRuns: () -> Unit,
+    onCommitVersionBump: (nextCode: Int, nextName: String, releaseNotes: String) -> Unit,
+    onLoadQuickFile: (String) -> Unit,
+    onCommitQuickFile: (path: String, content: String, commitMessage: String) -> Unit,
     onTriggerWorkflow: (WorkflowInfo, String) -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
@@ -127,6 +136,9 @@ fun AppControlScreen(
     var activeSection by rememberSaveable { mutableStateOf(ControlSection.STATUS) }
     var showEditAppDialog by remember { mutableStateOf(false) }
     var showDeleteAppDialog by remember { mutableStateOf(false) }
+    val appAccent = remember(app.remoteVariables["accent_hex"]) {
+        parseHexColorOrNull(app.remoteVariables["accent_hex"].orEmpty()) ?: NeonCyan
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Top App Header Bar
@@ -151,7 +163,15 @@ fun AppControlScreen(
                         tint = Zinc100
                     )
                 }
-                Column(modifier = Modifier.padding(start = 4.dp)) {
+                RemoteAppIcon(
+                    iconUrl = app.iconUrl,
+                    appName = app.name,
+                    accentColor = appAccent,
+                    size = 38.dp,
+                    cornerRadius = 11.dp
+                )
+                Spacer(Modifier.width(10.dp))
+                Column {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -200,6 +220,55 @@ fun AppControlScreen(
                     )
                 }
             }
+        }
+
+        // Quick App Switcher Ribbon with real icons
+        if (allApps.size > 1) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                allApps.forEach { item ->
+                    val selected = item.id == app.id
+                    val itemAccent = parseHexColorOrNull(item.remoteVariables["accent_hex"].orEmpty()) ?: NeonCyan
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (selected) itemAccent.copy(alpha = 0.16f) else ObsidianElevated.copy(alpha = 0.65f))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) itemAccent.copy(alpha = 0.65f) else Zinc800,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                            .clickable { if (!selected) onSelectApp(item.id) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .testTag("app_switcher_${item.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        RemoteAppIcon(
+                            iconUrl = item.iconUrl,
+                            appName = item.name,
+                            accentColor = itemAccent,
+                            size = 22.dp,
+                            cornerRadius = 6.dp
+                        )
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                            ),
+                            color = if (selected) Zinc100 else Zinc400,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
         }
 
         // Section Pill Bar
@@ -265,7 +334,8 @@ fun AppControlScreen(
                     item(key = "status_panel") {
                         MaintenanceControlPanel(
                             app = app,
-                            onUpdateMaintenance = onUpdateMaintenance
+                            onUpdateMaintenance = onUpdateMaintenance,
+                            onUpdateForceUpdate = onUpdateForceUpdate
                         )
                     }
                 }
@@ -314,6 +384,10 @@ fun AppControlScreen(
                             hasTokenConfigured = hasTokenConfigured,
                             telemetry = telemetry,
                             onRefresh = onRefreshTelemetry,
+                            onRefreshRuns = onRefreshRuns,
+                            onCommitVersionBump = onCommitVersionBump,
+                            onLoadQuickFile = onLoadQuickFile,
+                            onCommitQuickFile = onCommitQuickFile,
                             onTriggerWorkflow = onTriggerWorkflow,
                             onOpenUrl = onOpenUrl
                         )
@@ -326,6 +400,7 @@ fun AppControlScreen(
     if (showEditAppDialog) {
         AppProfileEditorDialog(
             existing = app,
+            onDetectIcon = onDetectSingleIcon,
             onDismiss = { showEditAppDialog = false },
             onSave = { updated ->
                 onEditProfile(updated)
@@ -366,8 +441,16 @@ fun AppControlScreen(
 @Composable
 private fun MaintenanceControlPanel(
     app: AppRemoteProfile,
-    onUpdateMaintenance: (Boolean, String) -> Unit
+    onUpdateMaintenance: (Boolean, String) -> Unit,
+    onUpdateForceUpdate: (Int?, String) -> Unit
 ) {
+    var minVersionInput by remember(app.id, app.minVersionCode) {
+        mutableStateOf(app.minVersionCode?.toString().orEmpty())
+    }
+    var updateUrlInput by remember(app.id, app.updateUrl) {
+        mutableStateOf(app.updateUrl)
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -415,6 +498,79 @@ private fun MaintenanceControlPanel(
                 minLines = 3,
                 maxLines = 5,
                 modifier = Modifier.testTag("maintenance_message_input")
+            )
+        }
+
+        // Force-Update Control Card (minVersionCode + updateUrl)
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            accentBorder = if (app.minVersionCode != null && app.minVersionCode > 0) StatusRose else NeonIndigo
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SystemUpdate,
+                        contentDescription = null,
+                        tint = if (app.minVersionCode != null) StatusRose else NeonIndigo,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Force-Update Control",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Zinc100
+                        )
+                        Text(
+                            text = "Trigger in-app update prompts when client versionCode is below threshold.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Zinc400
+                        )
+                    }
+                }
+                if (app.minVersionCode != null && app.minVersionCode > 0) {
+                    StatusPill(
+                        text = ">= v${app.minVersionCode}",
+                        color = StatusRose,
+                        leadingDot = false
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            ObsidianTextField(
+                value = minVersionInput,
+                onValueChange = { raw ->
+                    val digitsOnly = raw.filter { it.isDigit() }.take(7)
+                    minVersionInput = digitsOnly
+                    onUpdateForceUpdate(digitsOnly.toIntOrNull(), updateUrlInput)
+                },
+                label = "Minimum Version Code (optional)",
+                placeholder = "e.g. 12 (leave blank to disable)",
+                monospace = true,
+                modifier = Modifier.testTag("force_update_min_version_input")
+            )
+
+            Spacer(Modifier.height(10.dp))
+
+            ObsidianTextField(
+                value = updateUrlInput,
+                onValueChange = { url ->
+                    updateUrlInput = url
+                    onUpdateForceUpdate(minVersionInput.toIntOrNull(), url)
+                },
+                label = "Update Download URL (optional)",
+                placeholder = "https://github.com/.../releases/latest",
+                monospace = true,
+                modifier = Modifier.testTag("force_update_url_input")
             )
         }
 

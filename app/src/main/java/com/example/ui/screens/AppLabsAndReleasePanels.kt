@@ -511,12 +511,33 @@ fun ReleasesAndActionsPanel(
     hasTokenConfigured: Boolean,
     telemetry: RepoTelemetryState,
     onRefresh: () -> Unit,
+    onRefreshRuns: () -> Unit,
+    onCommitVersionBump: (nextCode: Int, nextName: String, releaseNotes: String) -> Unit,
+    onLoadQuickFile: (String) -> Unit,
+    onCommitQuickFile: (path: String, content: String, commitMessage: String) -> Unit,
     onTriggerWorkflow: (WorkflowInfo, String) -> Unit,
     onOpenUrl: (String) -> Unit
 ) {
     var dispatchBranch by remember(defaultBranch) { mutableStateOf(defaultBranch.ifBlank { "main" }) }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        // 1-Tap Version Bump & Release Publisher
+        VersionBumpAndReleaseCard(
+            app = app,
+            hasTokenConfigured = hasTokenConfigured,
+            telemetry = telemetry,
+            onRefresh = onRefresh,
+            onCommitVersionBump = onCommitVersionBump
+        )
+
+        // Live GitHub Actions Build Status Monitor (latest 3 runs)
+        LiveActionsMonitorCard(
+            app = app,
+            telemetry = telemetry,
+            onRefreshRuns = onRefreshRuns,
+            onOpenUrl = onOpenUrl
+        )
+
         // Latest Release Card
         GlassCard(
             modifier = Modifier.fillMaxWidth(),
@@ -771,6 +792,15 @@ fun ReleasesAndActionsPanel(
                 )
             }
         }
+
+        // Quick Repo File Editor (Lite)
+        QuickRepoFileEditorCard(
+            app = app,
+            hasTokenConfigured = hasTokenConfigured,
+            telemetry = telemetry,
+            onLoadQuickFile = onLoadQuickFile,
+            onCommitQuickFile = onCommitQuickFile
+        )
 
         // Hikari-Deck Quick Link
         GlassCard(

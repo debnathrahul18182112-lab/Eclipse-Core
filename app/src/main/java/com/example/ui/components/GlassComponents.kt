@@ -1,6 +1,9 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,6 +35,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,12 +47,20 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.isSafeHttpUrl
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import com.example.ui.theme.GlassBorderCyan
 import com.example.ui.theme.GlassBorderIndigo
 import com.example.ui.theme.GlassBorderLight
@@ -373,3 +389,100 @@ fun parseHexColorOrNull(raw: String): Color? {
         null
     }
 }
+
+private object RemoteIconBitmapCache {
+    private val cache = LruCache<String, ImageBitmap>(48)
+
+    fun get(url: String): ImageBitmap? = cache.get(url)
+
+    fun put(url: String, bitmap: ImageBitmap) {
+        cache.put(url, bitmap)
+    }
+}
+
+/**
+ * Loads an app's original launcher icon from a remote HTTPS URL with in-memory caching,
+ * rounded-square glass border, ContentScale.Crop, and a clean monogram fallback on error.
+ */
+@Composable
+fun RemoteAppIcon(
+    iconUrl: String,
+    appName: String,
+    accentColor: Color,
+    size: Dp = 44.dp,
+    cornerRadius: Dp = 14.dp,
+    modifier: Modifier = Modifier
+) {
+    val cleanUrl = iconUrl.trim()
+    var loadedBitmap by remember(cleanUrl) {
+        mutableStateOf(if (cleanUrl.isNotEmpty()) RemoteIconBitmapCache.get(cleanUrl) else null)
+    }
+
+    LaunchedEffect(cleanUrl) {
+        if (cleanUrl.isEmpty() || !isSafeHttpUrl(cleanUrl)) {
+            loadedBitmap = null
+            return@LaunchedEffect
+        }
+        val cached = RemoteIconBitmapCache.get(cleanUrl)
+        if (cached != null) {
+            loadedBitmap = cached
+            return@LaunchedEffect
+        }
+        val fetched = withContext(Dispatchers.IO) {
+            runCatching {
+                val conn = (URL(cleanUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 10_000
+                    setRequestProperty("User-Agent", "EclipseCore-Android/1.0")
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        if (bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+                        } else null
+                    } else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+        if (fetched != null) {
+            RemoteIconBitmapCache.put(cleanUrl, fetched)
+            loadedBitmap = fetched
+        } else {
+            loadedBitmap = null
+        }
+    }
+
+    val shape = RoundedCornerShape(cornerRadius)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(accentColor.copy(alpha = 0.14f))
+            .border(1.dp, accentColor.copy(alpha = 0.48f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        val bmp = loadedBitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = "$appName icon",
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop
+            )
+        } else {
+            Text(
+                text = appName.take(2).uppercase(),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = JetBrainsMonoFontFamily,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = accentColor
+            )
+        }
+    }
+}
+

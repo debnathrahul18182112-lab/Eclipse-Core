@@ -309,18 +309,24 @@ fun EclipseCoreApp(
                             if (activeApp != null) {
                                 AppControlScreen(
                                     app = activeApp,
+                                    allApps = uiState.config.apps.values.toList(),
                                     owner = uiState.repoSettings.owner,
                                     defaultBranch = uiState.repoSettings.branch,
                                     hasTokenConfigured = uiState.hasTokenConfigured,
                                     telemetry = uiState.telemetryByAppId[activeApp.id] ?: RepoTelemetryState(),
                                     bottomContentPadding = 24.dp,
                                     onBack = viewModel::closeAppEditor,
+                                    onSelectApp = viewModel::openAppEditor,
                                     onEditProfile = { updated ->
                                         viewModel.upsertAppProfile(updated, originalId = activeApp.id)
                                     },
+                                    onDetectSingleIcon = viewModel::detectSingleAppIcon,
                                     onDeleteProfile = { viewModel.deleteAppProfile(activeApp.id) },
                                     onUpdateMaintenance = { enabled, message ->
                                         viewModel.updateMaintenance(activeApp.id, enabled, message)
+                                    },
+                                    onUpdateForceUpdate = { minCode, updateUrl ->
+                                        viewModel.updateForceUpdate(activeApp.id, minCode, updateUrl)
                                     },
                                     onUpdateNotice = { banner ->
                                         viewModel.updateNoticeBanner(activeApp.id, banner)
@@ -347,6 +353,16 @@ fun EclipseCoreApp(
                                         viewModel.deleteDynamicLab(activeApp.id, labId)
                                     },
                                     onRefreshTelemetry = { viewModel.refreshAppTelemetry(activeApp.id) },
+                                    onRefreshRuns = { viewModel.refreshWorkflowRuns(activeApp.id) },
+                                    onCommitVersionBump = { nextCode, nextName, notes ->
+                                        viewModel.commitVersionBumpAndRelease(activeApp.id, nextCode, nextName, notes)
+                                    },
+                                    onLoadQuickFile = { path ->
+                                        viewModel.loadQuickRepoFile(activeApp.id, path)
+                                    },
+                                    onCommitQuickFile = { path, content, commitMsg ->
+                                        viewModel.commitQuickRepoFile(activeApp.id, path, content, commitMsg)
+                                    },
                                     onTriggerWorkflow = { wf, ref ->
                                         viewModel.triggerWorkflowBuild(activeApp.id, wf, ref)
                                     },
@@ -359,6 +375,8 @@ fun EclipseCoreApp(
                                         onSearchChange = viewModel::updateSearchQuery,
                                         onSelectApp = viewModel::openAppEditor,
                                         onAddApp = { profile -> viewModel.upsertAppProfile(profile) },
+                                        onAutoDetectAllIcons = { viewModel.autoDetectAllIcons(onlyMissing = false) },
+                                        onDetectSingleIcon = viewModel::detectSingleAppIcon,
                                         onSyncNow = viewModel::syncFromGitHub,
                                         onLockNow = viewModel::lockNow,
                                         onOpenUrl = ::openExternalUrl,

@@ -502,7 +502,7 @@ private fun AppFleetCard(
         parseHexColorOrNull(app.remoteVariables["accent_hex"].orEmpty()) ?: NeonCyan
     }
     val enabledFlags = app.featureFlags.values.count { it }
-    val enabledLabs = app.dynamicLabs.count { it.enabled }
+    val enabledLabs = app.dynamicModules.count { it.enabled }
 
     GlassCard(
         modifier = Modifier
@@ -604,7 +604,7 @@ private fun AppFleetCard(
             )
             MiniBadgeChip(
                 icon = Icons.Filled.Science,
-                label = "$enabledLabs/${app.dynamicLabs.size} Labs",
+                label = "$enabledLabs/${app.dynamicModules.size} Labs",
                 color = NeonCyan
             )
             if (app.noticeBanner.enabled) {

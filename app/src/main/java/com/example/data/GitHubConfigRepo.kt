@@ -3,13 +3,13 @@ package com.example.data
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 data class RemoteConfigFileResult(
     val config: EclipseAppsConfig,
@@ -31,24 +31,27 @@ class GitHubApiException(
 ) : Exception(message)
 
 /**
- * Direct GitHub REST API client (zero backend).
- * Never attaches HTTP body/header logging to avoid leaking personal access tokens.
+ * Direct GitHub REST API engine powered by built-in HttpURLConnection, org.json, and Coroutines.
+ * Handles remote-control/apps-config.json sync/commits, GitHub Releases lookup, and Actions dispatches.
  */
-class GitHubApiClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .build()
-) {
+class GitHubConfigRepo {
+
     companion object {
         private const val BASE_URL = "https://api.github.com"
-        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private const val CONNECT_TIMEOUT_MS = 15_000
+        private const val READ_TIMEOUT_MS = 20_000
+    }
+
+    private data class HttpResponse(
+        val code: Int,
+        val body: String
+    ) {
+        val isSuccessful: Boolean get() = code in 200..299
     }
 
     /**
      * Fetches remote-control/apps-config.json via GitHub Contents API.
-     * Automatically creates the file with the default 8-app schema if HTTP 404 is returned.
+     * Decodes Base64, stores file SHA, and auto-creates the default 8-app JSON if HTTP 404 is returned.
      */
     suspend fun fetchOrInitializeConfig(
         settings: GitHubRepoSettings,
@@ -61,62 +64,63 @@ class GitHubApiClient(
             val encodedBranch = URLEncoder.encode(settings.branch.trim(), "UTF-8")
             val url = "$BASE_URL/repos/$encodedOwner/$encodedRepo/contents/$encodedPath?ref=$encodedBranch"
 
-            val request = baseRequestBuilder(url, token).get().build()
-            httpClient.newCall(request).execute().use { response ->
-                val bodyString = response.body?.string().orEmpty()
-                when {
-                    response.isSuccessful -> {
-                        val json = JSONObject(bodyString)
-                        val sha = json.getString("sha")
-                        val rawBase64 = json.optString("content", "")
-                            .replace("\n", "")
-                            .replace("\r", "")
-                        val decodedBytes = Base64.decode(rawBase64, Base64.DEFAULT)
-                        val decodedJson = String(decodedBytes, Charsets.UTF_8)
-                        val parsedConfig = EclipseConfigCodec.fromJsonString(decodedJson).getOrThrow()
-                        RemoteConfigFileResult(
-                            config = parsedConfig,
-                            sha = sha,
-                            createdInitially = false,
-                            rawUrl = settings.rawGitHubUrl()
-                        )
-                    }
+            val response = executeRequest(
+                method = "GET",
+                urlString = url,
+                token = token
+            )
+            when {
+                response.isSuccessful -> {
+                    val json = JSONObject(response.body)
+                    val sha = json.getString("sha")
+                    val rawBase64 = json.optString("content", "")
+                        .replace("\n", "")
+                        .replace("\r", "")
+                    val decodedBytes = Base64.decode(rawBase64, Base64.DEFAULT)
+                    val decodedJson = String(decodedBytes, Charsets.UTF_8)
+                    val parsedConfig = EclipseConfigCodec.fromJsonString(decodedJson).getOrThrow()
+                    RemoteConfigFileResult(
+                        config = parsedConfig,
+                        sha = sha,
+                        createdInitially = false,
+                        rawUrl = settings.rawGitHubUrl()
+                    )
+                }
 
-                    response.code == 404 -> {
-                        val defaultConfig = EclipseAppsConfig(
-                            schemaVersion = 1,
-                            updatedAt = currentIsoTimestamp(),
-                            updatedBy = "Eclipse Core",
-                            apps = defaultAppProfiles()
-                        )
-                        val published = publishConfig(
-                            settings = settings,
-                            token = token,
-                            config = defaultConfig,
-                            currentSha = null,
-                            commitMessage = "Initialize remote-control/apps-config.json from Eclipse Core"
-                        ).getOrThrow()
-                        RemoteConfigFileResult(
-                            config = defaultConfig,
-                            sha = published.newSha,
-                            createdInitially = true,
-                            rawUrl = published.rawUrl
-                        )
-                    }
+                response.code == 404 -> {
+                    val defaultConfig = EclipseAppsConfig(
+                        schemaVersion = 1,
+                        updatedAt = currentIsoTimestamp(),
+                        updatedBy = "Eclipse Core",
+                        apps = defaultAppProfiles()
+                    )
+                    val published = publishConfig(
+                        settings = settings,
+                        token = token,
+                        config = defaultConfig,
+                        currentSha = null,
+                        commitMessage = "Initialize remote-control/apps-config.json from Eclipse Core"
+                    ).getOrThrow()
+                    RemoteConfigFileResult(
+                        config = defaultConfig,
+                        sha = published.newSha,
+                        createdInitially = true,
+                        rawUrl = published.rawUrl
+                    )
+                }
 
-                    else -> {
-                        throw GitHubApiException(
-                            statusCode = response.code,
-                            message = parseGitHubErrorMessage(response.code, bodyString)
-                        )
-                    }
+                else -> {
+                    throw GitHubApiException(
+                        statusCode = response.code,
+                        message = parseGitHubErrorMessage(response.code, response.body)
+                    )
                 }
             }
         }
     }
 
     /**
-     * Commits updated apps-config.json to GitHub using the Contents API with SHA tracking.
+     * Commits updated apps-config.json to GitHub using Base64 encoding and SHA tracking.
      */
     suspend fun publishConfig(
         settings: GitHubRepoSettings,
@@ -149,36 +153,37 @@ class GitHubApiClient(
             val encodedRepo = encodeSegment(settings.controlRepo)
             val encodedPath = encodeRepoPath(settings.configPath)
             val url = "$BASE_URL/repos/$encodedOwner/$encodedRepo/contents/$encodedPath"
-            val request = baseRequestBuilder(url, token)
-                .put(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
 
-            httpClient.newCall(request).execute().use { response ->
-                val bodyString = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    throw GitHubApiException(
-                        statusCode = response.code,
-                        message = parseGitHubErrorMessage(response.code, bodyString)
-                    )
-                }
-                val root = JSONObject(bodyString)
-                val newSha = root.optJSONObject("content")?.optString("sha", "").orEmpty()
-                val commitObj = root.optJSONObject("commit")
-                val commitSha = commitObj?.optString("sha", "").orEmpty()
-                val commitHtmlUrl = commitObj?.optString("html_url", "").orEmpty()
-                PublishResult(
-                    newSha = newSha,
-                    commitSha = commitSha,
-                    commitHtmlUrl = commitHtmlUrl,
-                    rawUrl = settings.rawGitHubUrl()
+            val response = executeRequest(
+                method = "PUT",
+                urlString = url,
+                token = token,
+                jsonBody = payload.toString()
+            )
+            if (!response.isSuccessful) {
+                throw GitHubApiException(
+                    statusCode = response.code,
+                    message = parseGitHubErrorMessage(response.code, response.body)
                 )
             }
+
+            val root = JSONObject(response.body)
+            val newSha = root.optJSONObject("content")?.optString("sha", "").orEmpty()
+            val commitObj = root.optJSONObject("commit")
+            val commitSha = commitObj?.optString("sha", "").orEmpty()
+            val commitHtmlUrl = commitObj?.optString("html_url", "").orEmpty()
+            PublishResult(
+                newSha = newSha,
+                commitSha = commitSha,
+                commitHtmlUrl = commitHtmlUrl,
+                rawUrl = settings.rawGitHubUrl()
+            )
         }
     }
 
     /**
-     * Fetches the latest release tag & APK asset from Release Repo,
-     * falling back to Source Repo if Release Repo is empty or has no releases.
+     * Fetches the latest release tag & direct APK download URL from Release Repo,
+     * falling back to Source Repo if Release Repo has no published releases.
      */
     suspend fun fetchLatestRelease(
         owner: String,
@@ -215,22 +220,20 @@ class GitHubApiClient(
         val encodedOwner = encodeSegment(owner)
         val encodedRepo = encodeSegment(repo)
         val latestUrl = "$BASE_URL/repos/$encodedOwner/$encodedRepo/releases/latest"
-        val latestJson = executeGetJsonObjectOrNull(latestUrl, token)
-        if (latestJson != null) {
-            return parseReleaseObject(repo, latestJson)
+        val latestResp = executeRequest("GET", latestUrl, token)
+        if (latestResp.isSuccessful && latestResp.body.isNotBlank()) {
+            val obj = runCatching { JSONObject(latestResp.body) }.getOrNull()
+            if (obj != null) return parseReleaseObject(repo, obj)
         }
 
         // Fallback to first release in list (covers prereleases when /releases/latest returns 404)
         val listUrl = "$BASE_URL/repos/$encodedOwner/$encodedRepo/releases?per_page=1"
-        val request = baseRequestBuilder(listUrl, token).get().build()
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val text = response.body?.string().orEmpty()
-            val array = org.json.JSONArray(text)
-            if (array.length() == 0) return null
-            val first = array.optJSONObject(0) ?: return null
-            return parseReleaseObject(repo, first)
-        }
+        val listResp = executeRequest("GET", listUrl, token)
+        if (!listResp.isSuccessful || listResp.body.isBlank()) return null
+        val array = runCatching { JSONArray(listResp.body) }.getOrNull() ?: return null
+        if (array.length() == 0) return null
+        val first = array.optJSONObject(0) ?: return null
+        return parseReleaseObject(repo, first)
     }
 
     private fun parseReleaseObject(repo: String, obj: JSONObject): AppReleaseInfo {
@@ -252,7 +255,6 @@ class GitHubApiClient(
                     break
                 }
             }
-            // If no .apk asset found, pick first downloadable asset if available
             if (apkAsset == null && assets.length() > 0) {
                 val first = assets.optJSONObject(0)
                 if (first != null) {
@@ -277,7 +279,7 @@ class GitHubApiClient(
     }
 
     /**
-     * Lists GitHub Actions workflows from Source Repo.
+     * Lists available GitHub Actions workflows from Source Repo.
      */
     suspend fun fetchWorkflows(
         owner: String,
@@ -288,35 +290,33 @@ class GitHubApiClient(
             val cleanRepo = sourceRepo.trim()
             if (cleanRepo.isEmpty()) return@runCatching emptyList()
             val url = "$BASE_URL/repos/${encodeSegment(owner)}/${encodeSegment(cleanRepo)}/actions/workflows"
-            val request = baseRequestBuilder(url, token).get().build()
-            httpClient.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (response.code == 404) return@runCatching emptyList()
-                if (!response.isSuccessful) {
-                    throw GitHubApiException(response.code, parseGitHubErrorMessage(response.code, body))
-                }
-                val root = JSONObject(body)
-                val arr = root.optJSONArray("workflows") ?: return@runCatching emptyList()
-                buildList {
-                    for (i in 0 until arr.length()) {
-                        val wf = arr.optJSONObject(i) ?: continue
-                        add(
-                            WorkflowInfo(
-                                id = wf.optLong("id", 0L),
-                                name = wf.optString("name", "Workflow"),
-                                path = wf.optString("path", ""),
-                                state = wf.optString("state", "active"),
-                                htmlUrl = wf.optString("html_url", "")
-                            )
+            val response = executeRequest("GET", url, token)
+            if (response.code == 404) return@runCatching emptyList()
+            if (!response.isSuccessful) {
+                throw GitHubApiException(response.code, parseGitHubErrorMessage(response.code, response.body))
+            }
+            val root = JSONObject(response.body)
+            val arr = root.optJSONArray("workflows") ?: return@runCatching emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val wf = arr.optJSONObject(i) ?: continue
+                    add(
+                        WorkflowInfo(
+                            id = wf.optLong("id", 0L),
+                            name = wf.optString("name", "Workflow"),
+                            path = wf.optString("path", ""),
+                            state = wf.optString("state", "active"),
+                            htmlUrl = wf.optString("html_url", "")
                         )
-                    }
+                    )
                 }
             }
         }
     }
 
     /**
-     * Triggers a GitHub Actions workflow via workflow_dispatch API.
+     * Triggers a GitHub Actions workflow via workflow_dispatch API:
+     * POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches
      */
     suspend fun triggerWorkflowDispatch(
         owner: String,
@@ -328,38 +328,60 @@ class GitHubApiClient(
         runCatching {
             val url = "$BASE_URL/repos/${encodeSegment(owner)}/${encodeSegment(sourceRepo)}/actions/workflows/$workflowId/dispatches"
             val payload = JSONObject().put("ref", ref.trim().ifEmpty { "main" })
-            val request = baseRequestBuilder(url, token)
-                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    val body = response.body?.string().orEmpty()
-                    throw GitHubApiException(response.code, parseGitHubErrorMessage(response.code, body))
-                }
+            val response = executeRequest(
+                method = "POST",
+                urlString = url,
+                token = token,
+                jsonBody = payload.toString()
+            )
+            if (!response.isSuccessful) {
+                throw GitHubApiException(response.code, parseGitHubErrorMessage(response.code, response.body))
             }
         }
     }
 
-    private fun executeGetJsonObjectOrNull(url: String, token: String?): JSONObject? {
-        val request = baseRequestBuilder(url, token).get().build()
-        httpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return null
-            val body = response.body?.string().orEmpty()
-            if (body.isBlank()) return null
-            return runCatching { JSONObject(body) }.getOrNull()
+    private fun executeRequest(
+        method: String,
+        urlString: String,
+        token: String?,
+        jsonBody: String? = null
+    ): HttpResponse {
+        val connection = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = READ_TIMEOUT_MS
+            useCaches = false
+            setRequestProperty("Accept", "application/vnd.github+json")
+            setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+            setRequestProperty("User-Agent", "EclipseCore-Android/1.0")
+            if (!token.isNullOrBlank()) {
+                setRequestProperty("Authorization", "Bearer ${token.trim()}")
+            }
+            if (jsonBody != null) {
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                doOutput = true
+            }
         }
-    }
 
-    private fun baseRequestBuilder(url: String, token: String?): Request.Builder {
-        val builder = Request.Builder()
-            .url(url)
-            .header("Accept", "application/vnd.github+json")
-            .header("X-GitHub-Api-Version", "2022-11-28")
-            .header("User-Agent", "EclipseCore-Android/1.0")
-        if (!token.isNullOrBlank()) {
-            builder.header("Authorization", "Bearer ${token.trim()}")
+        return try {
+            if (jsonBody != null) {
+                val payloadBytes = jsonBody.toByteArray(Charsets.UTF_8)
+                connection.outputStream.use { out ->
+                    out.write(payloadBytes)
+                    out.flush()
+                }
+            }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val responseText = if (stream != null) {
+                BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            } else {
+                ""
+            }
+            HttpResponse(code = code, body = responseText)
+        } finally {
+            connection.disconnect()
         }
-        return builder
     }
 
     private fun encodeSegment(segment: String): String {

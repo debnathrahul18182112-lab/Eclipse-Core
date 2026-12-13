@@ -217,7 +217,7 @@ fun DynamicLabsControlPanel(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(4.dp))
-                            Text("Preview", color = NeonCyan)
+                            Text("Preview Module", color = NeonCyan)
                         }
                         IconButton(
                             onClick = { editingLab = lab },
@@ -349,6 +349,21 @@ private fun DynamicLabEditorDialog(
                     maxLines = if (mode == LabModuleMode.URL) 2 else 8,
                     monospace = true
                 )
+                if (mode == LabModuleMode.INLINE_HTML && content.isBlank()) {
+                    TextButton(
+                        onClick = {
+                            content = """<!doctype html>
+<html>
+<head><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{margin:0;padding:24px;background:#09090B;color:#F4F4F5;font-family:sans-serif}
+.card{background:#181820;border:1px solid #22D3EE;border-radius:16px;padding:18px}</style></head>
+<body><div class="card"><h3>Eclipse Lab Module</h3><p>Live inline HTML/CSS/JS preview active.</p></div></body>
+</html>"""
+                        }
+                    ) {
+                        Text("Insert Starter HTML Template", color = NeonCyan)
+                    }
+                }
                 if (!error.isNullOrBlank()) {
                     Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, color = StatusRose)
                 }

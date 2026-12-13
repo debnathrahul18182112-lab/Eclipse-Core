@@ -10,7 +10,7 @@ import com.example.data.DEFAULT_COMMIT_MESSAGE
 import com.example.data.DynamicLabModule
 import com.example.data.EclipseAppsConfig
 import com.example.data.EclipseConfigCodec
-import com.example.data.GitHubApiClient
+import com.example.data.GitHubConfigRepo
 import com.example.data.GitHubRepoSettings
 import com.example.data.NoticeBanner
 import com.example.data.WorkflowInfo
@@ -70,7 +70,7 @@ data class EclipseUiState(
 class EclipseCoreViewModel(application: Application) : AndroidViewModel(application) {
 
     private val vault = CredentialVault(application.applicationContext)
-    private val githubApi = GitHubApiClient()
+    private val githubApi = GitHubConfigRepo()
 
     private val _uiState = MutableStateFlow(EclipseUiState())
     val uiState: StateFlow<EclipseUiState> = _uiState.asStateFlow()
@@ -103,13 +103,21 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(toastMessage = null) }
     }
 
-    fun completeInitialSetup(pin: String, token: String) {
+    fun completeInitialSetup(pin: String, token: String, repoSettings: GitHubRepoSettings) {
         if (pin.length != 4 || !pin.all { it.isDigit() }) {
             _uiState.update { it.copy(lockError = "Enter a valid 4-digit numeric PIN.") }
             return
         }
         viewModelScope.launch {
             vault.savePin(pin)
+            val defaults = GitHubRepoSettings()
+            val normalizedRepo = GitHubRepoSettings(
+                owner = repoSettings.owner.trim().ifEmpty { defaults.owner },
+                controlRepo = repoSettings.controlRepo.trim().ifEmpty { defaults.controlRepo },
+                configPath = repoSettings.configPath.trim().trimStart('/').ifEmpty { defaults.configPath },
+                branch = repoSettings.branch.trim().ifEmpty { defaults.branch }
+            )
+            vault.saveRepoSettings(normalizedRepo)
             if (token.isNotBlank()) {
                 vault.saveGitHubToken(token.trim())
             }
@@ -119,6 +127,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                     hasPinConfigured = snapshot.hasPin,
                     hasTokenConfigured = snapshot.hasToken,
                     maskedToken = snapshot.tokenMasked,
+                    repoSettings = snapshot.repoSettings,
                     isUnlocked = true,
                     lockError = null
                 )
@@ -397,7 +406,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
         if (cleanId.isEmpty()) return
         val normalized = module.copy(id = cleanId)
         updateApp(appId) { app ->
-            val list = app.dynamicLabs.toMutableList()
+            val list = app.dynamicModules.toMutableList()
             val targetId = originalId ?: cleanId
             val idx = list.indexOfFirst { it.id == targetId }
             if (idx >= 0) {
@@ -405,14 +414,14 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
             } else {
                 list.add(normalized)
             }
-            app.copy(dynamicLabs = list)
+            app.copy(dynamicModules = list)
         }
     }
 
     fun toggleDynamicLab(appId: String, moduleId: String, enabled: Boolean) {
         updateApp(appId) { app ->
             app.copy(
-                dynamicLabs = app.dynamicLabs.map { lab ->
+                dynamicModules = app.dynamicModules.map { lab ->
                     if (lab.id == moduleId) lab.copy(enabled = enabled) else lab
                 }
             )
@@ -421,7 +430,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
 
     fun deleteDynamicLab(appId: String, moduleId: String) {
         updateApp(appId) { app ->
-            app.copy(dynamicLabs = app.dynamicLabs.filterNot { it.id == moduleId })
+            app.copy(dynamicModules = app.dynamicModules.filterNot { it.id == moduleId })
         }
     }
 

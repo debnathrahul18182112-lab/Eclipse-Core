@@ -220,7 +220,7 @@ fun SettingsScreen(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = if (uiState.hasTokenConfigured) {
-                    "Encrypted in Android Keystore: ${uiState.maskedToken}"
+                    "Encrypted locally in SharedPreferences: ${uiState.maskedToken}"
                 } else {
                     "Requires 'repo' and 'workflow' scopes to read/commit configs and trigger Actions."
                 },

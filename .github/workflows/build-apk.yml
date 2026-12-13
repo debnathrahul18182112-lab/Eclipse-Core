@@ -11,6 +11,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build-release-apk:
     runs-on: ubuntu-latest

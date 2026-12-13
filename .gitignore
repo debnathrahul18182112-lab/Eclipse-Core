@@ -17,3 +17,6 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+upload-key.jks
+.ci-signing-env
+

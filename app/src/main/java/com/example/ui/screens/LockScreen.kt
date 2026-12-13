@@ -26,9 +26,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -57,6 +60,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.GitHubRepoSettings
 import com.example.ui.components.EclipseCanvasBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonPrimaryButton
@@ -80,8 +84,9 @@ import com.example.ui.theme.Zinc800
 @Composable
 fun DeveloperLockScreen(
     hasPinConfigured: Boolean,
+    initialRepoSettings: GitHubRepoSettings,
     errorMessage: String?,
-    onCompleteSetup: (pin: String, token: String) -> Unit,
+    onCompleteSetup: (pin: String, token: String, repoSettings: GitHubRepoSettings) -> Unit,
     onUnlockWithPin: (pin: String) -> Unit,
     onClearError: () -> Unit,
     onResetVault: () -> Unit
@@ -177,6 +182,7 @@ fun DeveloperLockScreen(
                     )
                 } else {
                     FirstRunSetupCard(
+                        initialRepoSettings = initialRepoSettings,
                         errorMessage = errorMessage,
                         onCompleteSetup = onCompleteSetup,
                         onClearError = onClearError
@@ -191,14 +197,20 @@ fun DeveloperLockScreen(
 
 @Composable
 private fun FirstRunSetupCard(
+    initialRepoSettings: GitHubRepoSettings,
     errorMessage: String?,
-    onCompleteSetup: (pin: String, token: String) -> Unit,
+    onCompleteSetup: (pin: String, token: String, repoSettings: GitHubRepoSettings) -> Unit,
     onClearError: () -> Unit
 ) {
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var token by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
+    var showRepoConfig by remember { mutableStateOf(false) }
+    var owner by remember(initialRepoSettings.owner) { mutableStateOf(initialRepoSettings.owner) }
+    var controlRepo by remember(initialRepoSettings.controlRepo) { mutableStateOf(initialRepoSettings.controlRepo) }
+    var configPath by remember(initialRepoSettings.configPath) { mutableStateOf(initialRepoSettings.configPath) }
+    var branch by remember(initialRepoSettings.branch) { mutableStateOf(initialRepoSettings.branch) }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
     GlassCard(
@@ -304,6 +316,99 @@ private fun FirstRunSetupCard(
             color = Zinc500
         )
 
+        Spacer(Modifier.height(14.dp))
+
+        // Editable GitHub Control Repo Config Accordion
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(ObsidianElevated.copy(alpha = 0.55f))
+                .border(1.dp, Zinc800, RoundedCornerShape(14.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showRepoConfig = !showRepoConfig }
+                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                    .testTag("setup_toggle_repo_config"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Storage,
+                        contentDescription = null,
+                        tint = NeonCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Control Repo Config",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Zinc100
+                        )
+                        Text(
+                            text = "${owner.trim()}/${controlRepo.trim()} (${branch.trim()})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Zinc400
+                        )
+                    }
+                }
+                Icon(
+                    imageVector = if (showRepoConfig) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (showRepoConfig) "Collapse repo config" else "Edit repo config",
+                    tint = NeonCyan
+                )
+            }
+
+            AnimatedVisibility(visible = showRepoConfig) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ObsidianTextField(
+                        value = owner,
+                        onValueChange = { owner = it },
+                        label = "Owner",
+                        placeholder = "debnathrahul18182112-lab",
+                        monospace = true,
+                        modifier = Modifier.testTag("setup_owner_input")
+                    )
+                    ObsidianTextField(
+                        value = controlRepo,
+                        onValueChange = { controlRepo = it },
+                        label = "Control Repo",
+                        placeholder = "Hikari-Deck",
+                        monospace = true,
+                        modifier = Modifier.testTag("setup_repo_input")
+                    )
+                    ObsidianTextField(
+                        value = configPath,
+                        onValueChange = { configPath = it },
+                        label = "File Path",
+                        placeholder = "remote-control/apps-config.json",
+                        monospace = true,
+                        modifier = Modifier.testTag("setup_path_input")
+                    )
+                    ObsidianTextField(
+                        value = branch,
+                        onValueChange = { branch = it },
+                        label = "Branch",
+                        placeholder = "main",
+                        monospace = true,
+                        modifier = Modifier.testTag("setup_branch_input")
+                    )
+                }
+            }
+        }
+
         val displayError = localValidationError ?: errorMessage
         AnimatedVisibility(visible = !displayError.isNullOrBlank()) {
             Text(
@@ -323,7 +428,16 @@ private fun FirstRunSetupCard(
                 when {
                     pin.length != 4 -> localValidationError = "PIN must be exactly 4 digits."
                     pin != confirmPin -> localValidationError = "PIN entries do not match."
-                    else -> onCompleteSetup(pin, token.trim())
+                    else -> onCompleteSetup(
+                        pin,
+                        token.trim(),
+                        GitHubRepoSettings(
+                            owner = owner.trim(),
+                            controlRepo = controlRepo.trim(),
+                            configPath = configPath.trim().trimStart('/'),
+                            branch = branch.trim()
+                        )
+                    )
                 }
             },
             modifier = Modifier

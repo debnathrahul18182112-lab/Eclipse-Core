@@ -298,7 +298,7 @@ fun AppControlScreen(
                 ControlSection.LABS -> {
                     item(key = "labs_panel") {
                         DynamicLabsControlPanel(
-                            labs = app.dynamicLabs,
+                            labs = app.dynamicModules,
                             onUpsertLab = onUpsertLab,
                             onToggleLab = onToggleLab,
                             onDeleteLab = onDeleteLab

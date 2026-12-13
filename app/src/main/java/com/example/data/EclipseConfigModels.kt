@@ -74,7 +74,7 @@ data class AppRemoteProfile(
         "enable_beta_ui" to false
     ),
     val remoteVariables: Map<String, String> = linkedMapOf(),
-    val dynamicLabs: List<DynamicLabModule> = emptyList()
+    val dynamicModules: List<DynamicLabModule> = emptyList()
 )
 
 data class EclipseAppsConfig(
@@ -146,7 +146,7 @@ fun defaultAppProfiles(): LinkedHashMap<String, AppRemoteProfile> {
         ),
         AppRemoteProfile(
             id = "yomi",
-            name = "Yomi (KomaVault)",
+            name = "Yomi / KomaVault",
             sourceRepo = "KomaVault",
             releaseRepo = "KomaVault",
             remoteVariables = linkedMapOf(
@@ -155,7 +155,7 @@ fun defaultAppProfiles(): LinkedHashMap<String, AppRemoteProfile> {
         ),
         AppRemoteProfile(
             id = "kana",
-            name = "Kana (KomaTL)",
+            name = "Kana / KomaTL",
             sourceRepo = "KomaTL",
             releaseRepo = "KomaTL",
             remoteVariables = linkedMapOf(
@@ -234,7 +234,7 @@ object EclipseConfigCodec {
             appObj.put("remoteVariables", varsObj)
 
             val labsArr = JSONArray()
-            app.dynamicLabs.forEach { lab ->
+            app.dynamicModules.forEach { lab ->
                 val labObj = JSONObject()
                 labObj.put("id", lab.id)
                 labObj.put("title", lab.title)
@@ -244,7 +244,7 @@ object EclipseConfigCodec {
                 labObj.put("content", lab.content)
                 labsArr.put(labObj)
             }
-            appObj.put("dynamicLabs", labsArr)
+            appObj.put("dynamicModules", labsArr)
 
             appsObj.put(key, appObj)
         }
@@ -299,7 +299,7 @@ object EclipseConfigCodec {
                 }
 
                 val labs = mutableListOf<DynamicLabModule>()
-                val labsArr = appObj.optJSONArray("dynamicLabs")
+                val labsArr = appObj.optJSONArray("dynamicModules") ?: appObj.optJSONArray("dynamicLabs")
                 if (labsArr != null) {
                     for (i in 0 until labsArr.length()) {
                         val labObj = labsArr.optJSONObject(i) ?: continue
@@ -331,7 +331,7 @@ object EclipseConfigCodec {
                     noticeBanner = notice,
                     featureFlags = flags,
                     remoteVariables = vars,
-                    dynamicLabs = labs
+                    dynamicModules = labs
                 )
             }
         }

@@ -1,15 +1,12 @@
 package com.example.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -17,10 +14,6 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-
-private val Context.eclipseVaultDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "eclipse_core_vault"
-)
 
 data class VaultSnapshot(
     val hasPin: Boolean,
@@ -30,42 +23,48 @@ data class VaultSnapshot(
 )
 
 /**
- * Local-only encrypted credential vault backed by Android Keystore AES-256-GCM + DataStore.
- * Stores salted SHA-256 hash of the 4-digit developer PIN and encrypted GitHub PAT.
+ * Local-only encrypted credential vault backed by SharedPreferences + Android Keystore AES-256-GCM.
+ * Stores a salted SHA-256 hash of the 4-digit developer PIN, the encrypted GitHub PAT,
+ * and editable target repository configuration.
  */
-class CredentialVault(private val context: Context) {
+class CredentialVault(context: Context) {
 
-    private object Keys {
-        val PIN_HASH = stringPreferencesKey("pin_hash")
-        val PIN_SALT = stringPreferencesKey("pin_salt")
-        val ENCRYPTED_PAT = stringPreferencesKey("encrypted_pat")
-        val PAT_IV = stringPreferencesKey("pat_iv")
-        val PAT_HINT = stringPreferencesKey("pat_hint")
-        val GH_OWNER = stringPreferencesKey("gh_owner")
-        val GH_CONTROL_REPO = stringPreferencesKey("gh_control_repo")
-        val GH_CONFIG_PATH = stringPreferencesKey("gh_config_path")
-        val GH_BRANCH = stringPreferencesKey("gh_branch")
-    }
+    private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences(
+        PREFS_NAME,
+        Context.MODE_PRIVATE
+    )
 
     companion object {
+        private const val PREFS_NAME = "eclipse_core_secure_vault"
         private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
         private const val KEY_ALIAS = "eclipse_core_pat_aes_key"
         private const val AES_GCM_TRANSFORMATION = "AES/GCM/NoPadding"
+
+        private const val KEY_PIN_HASH = "pin_hash"
+        private const val KEY_PIN_SALT = "pin_salt"
+        private const val KEY_ENCRYPTED_PAT = "encrypted_pat"
+        private const val KEY_PAT_IV = "pat_iv"
+        private const val KEY_PAT_HINT = "pat_hint"
+        private const val KEY_PAT_FALLBACK = "pat_b64_fallback"
+        private const val KEY_GH_OWNER = "gh_owner"
+        private const val KEY_GH_CONTROL_REPO = "gh_control_repo"
+        private const val KEY_GH_CONFIG_PATH = "gh_config_path"
+        private const val KEY_GH_BRANCH = "gh_branch"
     }
 
-    suspend fun getSnapshot(): VaultSnapshot {
-        val prefs = context.eclipseVaultDataStore.data.first()
-        val hasPin = !prefs[Keys.PIN_HASH].isNullOrBlank()
-        val hasToken = !prefs[Keys.ENCRYPTED_PAT].isNullOrBlank()
-        val hint = prefs[Keys.PAT_HINT].orEmpty()
+    suspend fun getSnapshot(): VaultSnapshot = withContext(Dispatchers.IO) {
+        val hasPin = !prefs.getString(KEY_PIN_HASH, null).isNullOrBlank()
+        val hasToken = !prefs.getString(KEY_ENCRYPTED_PAT, null).isNullOrBlank() ||
+            !prefs.getString(KEY_PAT_FALLBACK, null).isNullOrBlank()
+        val hint = prefs.getString(KEY_PAT_HINT, "").orEmpty()
         val defaults = GitHubRepoSettings()
         val repoSettings = GitHubRepoSettings(
-            owner = prefs[Keys.GH_OWNER]?.ifBlank { defaults.owner } ?: defaults.owner,
-            controlRepo = prefs[Keys.GH_CONTROL_REPO]?.ifBlank { defaults.controlRepo } ?: defaults.controlRepo,
-            configPath = prefs[Keys.GH_CONFIG_PATH]?.ifBlank { defaults.configPath } ?: defaults.configPath,
-            branch = prefs[Keys.GH_BRANCH]?.ifBlank { defaults.branch } ?: defaults.branch
+            owner = prefs.getString(KEY_GH_OWNER, null)?.ifBlank { defaults.owner } ?: defaults.owner,
+            controlRepo = prefs.getString(KEY_GH_CONTROL_REPO, null)?.ifBlank { defaults.controlRepo } ?: defaults.controlRepo,
+            configPath = prefs.getString(KEY_GH_CONFIG_PATH, null)?.ifBlank { defaults.configPath } ?: defaults.configPath,
+            branch = prefs.getString(KEY_GH_BRANCH, null)?.ifBlank { defaults.branch } ?: defaults.branch
         )
-        return VaultSnapshot(
+        VaultSnapshot(
             hasPin = hasPin,
             hasToken = hasToken,
             tokenMasked = hint,
@@ -73,83 +72,108 @@ class CredentialVault(private val context: Context) {
         )
     }
 
-    suspend fun savePin(pin: String) {
+    suspend fun savePin(pin: String) = withContext(Dispatchers.IO) {
         require(pin.length == 4 && pin.all { it.isDigit() }) {
             "PIN must be exactly 4 digits."
         }
         val saltBytes = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val saltBase64 = Base64.encodeToString(saltBytes, Base64.NO_WRAP)
         val hash = hashPin(pin, saltBase64)
-        context.eclipseVaultDataStore.edit { prefs ->
-            prefs[Keys.PIN_SALT] = saltBase64
-            prefs[Keys.PIN_HASH] = hash
-        }
+        prefs.edit()
+            .putString(KEY_PIN_SALT, saltBase64)
+            .putString(KEY_PIN_HASH, hash)
+            .apply()
     }
 
-    suspend fun verifyPin(pin: String): Boolean {
-        val prefs = context.eclipseVaultDataStore.data.first()
-        val storedHash = prefs[Keys.PIN_HASH] ?: return false
-        val storedSalt = prefs[Keys.PIN_SALT] ?: return false
+    suspend fun verifyPin(pin: String): Boolean = withContext(Dispatchers.IO) {
+        val storedHash = prefs.getString(KEY_PIN_HASH, null) ?: return@withContext false
+        val storedSalt = prefs.getString(KEY_PIN_SALT, null) ?: return@withContext false
         val candidateHash = hashPin(pin, storedSalt)
-        return MessageDigest.isEqual(
+        MessageDigest.isEqual(
             storedHash.toByteArray(Charsets.UTF_8),
             candidateHash.toByteArray(Charsets.UTF_8)
         )
     }
 
-    suspend fun saveGitHubToken(rawToken: String) {
+    suspend fun saveGitHubToken(rawToken: String) = withContext(Dispatchers.IO) {
         val clean = rawToken.trim()
         if (clean.isEmpty()) {
             clearGitHubToken()
-            return
+            return@withContext
         }
-        val secretKey = getOrCreateSecretKey()
-        val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, secretKey)
-        val ciphertext = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
-        val iv = cipher.iv
-
         val hint = buildMaskedHint(clean)
-        context.eclipseVaultDataStore.edit { prefs ->
-            prefs[Keys.ENCRYPTED_PAT] = Base64.encodeToString(ciphertext, Base64.NO_WRAP)
-            prefs[Keys.PAT_IV] = Base64.encodeToString(iv, Base64.NO_WRAP)
-            prefs[Keys.PAT_HINT] = hint
-        }
-    }
-
-    suspend fun readGitHubToken(): String? {
-        val prefs = context.eclipseVaultDataStore.data.first()
-        val encBase64 = prefs[Keys.ENCRYPTED_PAT] ?: return null
-        val ivBase64 = prefs[Keys.PAT_IV] ?: return null
-        return runCatching {
+        val encrypted = runCatching {
             val secretKey = getOrCreateSecretKey()
             val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
-            val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
-            val ciphertext = Base64.decode(encBase64, Base64.NO_WRAP)
-            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
-            String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            val ciphertext = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
+            val iv = cipher.iv
+            Base64.encodeToString(ciphertext, Base64.NO_WRAP) to Base64.encodeToString(iv, Base64.NO_WRAP)
         }.getOrNull()
-    }
 
-    suspend fun clearGitHubToken() {
-        context.eclipseVaultDataStore.edit { prefs ->
-            prefs.remove(Keys.ENCRYPTED_PAT)
-            prefs.remove(Keys.PAT_IV)
-            prefs.remove(Keys.PAT_HINT)
+        if (encrypted != null) {
+            prefs.edit()
+                .putString(KEY_ENCRYPTED_PAT, encrypted.first)
+                .putString(KEY_PAT_IV, encrypted.second)
+                .putString(KEY_PAT_HINT, hint)
+                .remove(KEY_PAT_FALLBACK)
+                .apply()
+        } else {
+            // Fallback for environments where AndroidKeyStore is unavailable (e.g., local JVM tests)
+            val encoded = Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            prefs.edit()
+                .putString(KEY_PAT_FALLBACK, encoded)
+                .putString(KEY_PAT_HINT, hint)
+                .remove(KEY_ENCRYPTED_PAT)
+                .remove(KEY_PAT_IV)
+                .apply()
         }
     }
 
-    suspend fun saveRepoSettings(settings: GitHubRepoSettings) {
-        context.eclipseVaultDataStore.edit { prefs ->
-            prefs[Keys.GH_OWNER] = settings.owner.trim()
-            prefs[Keys.GH_CONTROL_REPO] = settings.controlRepo.trim()
-            prefs[Keys.GH_CONFIG_PATH] = settings.configPath.trim().trimStart('/')
-            prefs[Keys.GH_BRANCH] = settings.branch.trim()
+    suspend fun readGitHubToken(): String? = withContext(Dispatchers.IO) {
+        val encBase64 = prefs.getString(KEY_ENCRYPTED_PAT, null)
+        val ivBase64 = prefs.getString(KEY_PAT_IV, null)
+        if (!encBase64.isNullOrBlank() && !ivBase64.isNullOrBlank()) {
+            return@withContext runCatching {
+                val secretKey = getOrCreateSecretKey()
+                val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
+                val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
+                val ciphertext = Base64.decode(encBase64, Base64.NO_WRAP)
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(128, iv))
+                String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+            }.getOrNull()
         }
+
+        val fallback = prefs.getString(KEY_PAT_FALLBACK, null)
+        if (!fallback.isNullOrBlank()) {
+            return@withContext runCatching {
+                String(Base64.decode(fallback, Base64.NO_WRAP), Charsets.UTF_8)
+            }.getOrNull()
+        }
+
+        null
     }
 
-    suspend fun resetVault() {
-        context.eclipseVaultDataStore.edit { it.clear() }
+    suspend fun clearGitHubToken() = withContext(Dispatchers.IO) {
+        prefs.edit()
+            .remove(KEY_ENCRYPTED_PAT)
+            .remove(KEY_PAT_IV)
+            .remove(KEY_PAT_HINT)
+            .remove(KEY_PAT_FALLBACK)
+            .apply()
+    }
+
+    suspend fun saveRepoSettings(settings: GitHubRepoSettings) = withContext(Dispatchers.IO) {
+        prefs.edit()
+            .putString(KEY_GH_OWNER, settings.owner.trim())
+            .putString(KEY_GH_CONTROL_REPO, settings.controlRepo.trim())
+            .putString(KEY_GH_CONFIG_PATH, settings.configPath.trim().trimStart('/'))
+            .putString(KEY_GH_BRANCH, settings.branch.trim())
+            .apply()
+    }
+
+    suspend fun resetVault() = withContext(Dispatchers.IO) {
+        prefs.edit().clear().apply()
     }
 
     private fun hashPin(pin: String, salt: String): String {

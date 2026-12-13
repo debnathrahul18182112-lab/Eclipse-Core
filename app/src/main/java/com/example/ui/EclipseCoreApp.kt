@@ -61,8 +61,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +86,7 @@ import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.screens.AppControlScreen
 import com.example.ui.screens.DeveloperLockScreen
 import com.example.ui.screens.FleetDashboardScreen
+import com.example.ui.screens.RawJsonEditorModal
 import com.example.ui.screens.RawJsonScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.theme.GlassFillElevated
@@ -120,6 +123,7 @@ fun EclipseCoreApp(
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    var showRawJsonModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.toastMessage) {
         val message = uiState.toastMessage
@@ -155,6 +159,7 @@ fun EclipseCoreApp(
     if (!uiState.isUnlocked) {
         DeveloperLockScreen(
             hasPinConfigured = uiState.hasPinConfigured,
+            initialRepoSettings = uiState.repoSettings,
             errorMessage = uiState.lockError,
             onCompleteSetup = viewModel::completeInitialSetup,
             onUnlockWithPin = viewModel::unlockWithPin,
@@ -246,6 +251,7 @@ fun EclipseCoreApp(
                                 hasUnsavedChanges = uiState.hasUnsavedChanges,
                                 isPublishing = uiState.isPublishing,
                                 targetLabel = "${uiState.repoSettings.controlRepo}/${uiState.repoSettings.configPath}",
+                                onOpenRawJsonModal = { showRawJsonModal = true },
                                 onPublish = viewModel::publishLiveChanges
                             )
 
@@ -393,6 +399,17 @@ fun EclipseCoreApp(
                     }
                 }
             }
+
+            if (showRawJsonModal) {
+                RawJsonEditorModal(
+                    config = uiState.config,
+                    rawGitHubUrl = uiState.repoSettings.rawGitHubUrl(),
+                    trackedSha = uiState.trackedSha,
+                    onApplyJson = viewModel::applyRawJson,
+                    onCopyText = { label, value -> copyToClipboard(label, value) },
+                    onDismiss = { showRawJsonModal = false }
+                )
+            }
         }
     }
 }
@@ -402,6 +419,7 @@ private fun StickyPublishBar(
     hasUnsavedChanges: Boolean,
     isPublishing: Boolean,
     targetLabel: String,
+    onOpenRawJsonModal: () -> Unit,
     onPublish: () -> Unit
 ) {
     Row(
@@ -437,7 +455,18 @@ private fun StickyPublishBar(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(8.dp))
+        IconButton(
+            onClick = onOpenRawJsonModal,
+            modifier = Modifier.testTag("open_raw_json_modal_button")
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DataObject,
+                contentDescription = "Preview or edit raw JSON",
+                tint = NeonCyan
+            )
+        }
+        Spacer(Modifier.width(4.dp))
         NeonPrimaryButton(
             text = if (isPublishing) "Publishing..." else "Publish Live",
             icon = Icons.Filled.CloudUpload,

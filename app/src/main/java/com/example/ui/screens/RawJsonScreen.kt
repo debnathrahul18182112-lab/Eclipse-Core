@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DataObject
 import androidx.compose.material.icons.filled.FormatAlignLeft
@@ -28,8 +29,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -278,3 +282,79 @@ fun RawJsonScreen(
         )
     }
 }
+
+@Composable
+fun RawJsonEditorModal(
+    config: EclipseAppsConfig,
+    rawGitHubUrl: String,
+    trackedSha: String?,
+    onApplyJson: (String) -> Result<Unit>,
+    onCopyText: (label: String, value: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            shape = RoundedCornerShape(24.dp),
+            color = ObsidianVoid,
+            border = androidx.compose.foundation.BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(ObsidianElevated)
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DataObject,
+                            contentDescription = null,
+                            tint = NeonCyan,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Raw JSON Preview & Editor",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Zinc100
+                        )
+                    }
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.testTag("close_raw_json_modal_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close Raw JSON modal",
+                            tint = Zinc100
+                        )
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f)) {
+                    RawJsonScreen(
+                        config = config,
+                        rawGitHubUrl = rawGitHubUrl,
+                        trackedSha = trackedSha,
+                        bottomContentPadding = 24.dp,
+                        onApplyJson = { json ->
+                            onApplyJson(json).onSuccess { onDismiss() }
+                        },
+                        onCopyText = onCopyText
+                    )
+                }
+            }
+        }
+    }
+}
+

@@ -219,7 +219,7 @@ fun defaultAppProfiles(): LinkedHashMap<String, AppRemoteProfile> {
             sourceRepo = "Secret-Note",
             releaseRepo = "Secret-Note",
             remoteVariables = linkedMapOf(
-                "accent_hex" to "#FB7185"
+                "accent_hex" to "#38BDF8"
             )
         ),
         AppRemoteProfile(

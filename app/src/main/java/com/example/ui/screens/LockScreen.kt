@@ -66,14 +66,10 @@ import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.ObsidianTextField
 import com.example.ui.components.StatusPill
-import com.example.ui.theme.GlassBorderCyan
-import com.example.ui.theme.GlassBorderLight
-import com.example.ui.theme.GlassFillElevated
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusRose
 import com.example.ui.theme.Zinc100
@@ -91,6 +87,7 @@ fun DeveloperLockScreen(
     onClearError: () -> Unit,
     onResetVault: () -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     EclipseCanvasBackground {
         // Subtle atmospheric hero art at top
         Box(
@@ -103,7 +100,7 @@ fun DeveloperLockScreen(
                 contentDescription = null,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
-                alpha = 0.55f
+                alpha = 0.50f
             )
             Box(
                 modifier = Modifier
@@ -111,9 +108,9 @@ fun DeveloperLockScreen(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                ObsidianVoid.copy(alpha = 0.25f),
-                                ObsidianVoid.copy(alpha = 0.80f),
-                                ObsidianVoid
+                                palette.voidBg.copy(alpha = 0.25f),
+                                palette.voidBg.copy(alpha = 0.80f),
+                                palette.voidBg
                             )
                         )
                     )
@@ -141,7 +138,7 @@ fun DeveloperLockScreen(
                         brush = Brush.linearGradient(listOf(NeonCyan, NeonIndigo)),
                         shape = CircleShape
                     )
-                    .background(ObsidianVoid),
+                    .background(palette.voidBg),
                 contentAlignment = Alignment.Center
             ) {
                 Image(
@@ -318,13 +315,14 @@ private fun FirstRunSetupCard(
 
         Spacer(Modifier.height(14.dp))
 
+        val palette = LocalEclipsePalette.current
         // Editable GitHub Control Repo Config Accordion
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(14.dp))
-                .background(ObsidianElevated.copy(alpha = 0.55f))
-                .border(1.dp, Zinc800, RoundedCornerShape(14.dp))
+                .background(palette.inputUnfocusedBg)
+                .border(1.dp, palette.borderSubtle, RoundedCornerShape(14.dp))
         ) {
             Row(
                 modifier = Modifier
@@ -482,6 +480,7 @@ private fun PinUnlockCard(
         )
         Spacer(Modifier.height(18.dp))
 
+        val palette = LocalEclipsePalette.current
         // 4-dot PIN indicator
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -494,13 +493,13 @@ private fun PinUnlockCard(
                 val ringColor = when {
                     hasError -> StatusRose
                     filled -> NeonCyan
-                    else -> Zinc800
+                    else -> palette.borderSubtle
                 }
                 Box(
                     modifier = Modifier
                         .size(18.dp)
                         .clip(CircleShape)
-                        .background(if (filled) NeonCyan else ObsidianElevated)
+                        .background(if (filled) NeonCyan else palette.cardElevated)
                         .border(1.5.dp, ringColor, CircleShape)
                 )
             }
@@ -577,10 +576,12 @@ private fun PinUnlockCard(
         }
     }
 
+    val dialogPalette = LocalEclipsePalette.current
     if (showResetDialog) {
         AlertDialog(
             onDismissRequest = { showResetDialog = false },
-            containerColor = ObsidianElevated,
+            containerColor = dialogPalette.dialogOpaque,
+            tonalElevation = 0.dp,
             titleContentColor = Zinc100,
             textContentColor = Zinc400,
             title = { Text("Reset Local Vault?") },
@@ -611,15 +612,16 @@ private fun KeypadCircleButton(
     label: String,
     onClick: () -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     val isAction = label == "C" || label == "DEL"
     Box(
         modifier = Modifier
             .size(66.dp)
             .clip(CircleShape)
-            .background(if (isAction) Color.Transparent else GlassFillElevated)
+            .background(if (isAction) Color.Transparent else palette.cardElevated)
             .border(
                 width = 1.dp,
-                color = if (isAction) Zinc800 else GlassBorderLight,
+                color = if (isAction) palette.borderSubtle else palette.borderGlass,
                 shape = CircleShape
             )
             .clickable(onClick = onClick)

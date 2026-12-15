@@ -67,6 +67,7 @@ import com.example.ui.theme.GlassBorderLight
 import com.example.ui.theme.GlassFill
 import com.example.ui.theme.GlassFillElevated
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
 import com.example.ui.theme.NeonViolet
@@ -85,17 +86,18 @@ fun EclipseCanvasBackground(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ObsidianVoid)
+            .background(palette.voidBg)
             .drawBehind {
                 // Top-right cyan eclipse glow
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            NeonCyan.copy(alpha = 0.11f),
-                            NeonCyan.copy(alpha = 0.03f),
+                            palette.glowPrimary,
+                            palette.glowPrimary.copy(alpha = palette.glowPrimary.alpha * 0.3f),
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.88f, size.height * 0.06f),
@@ -104,12 +106,12 @@ fun EclipseCanvasBackground(
                     radius = size.width * 0.72f,
                     center = Offset(size.width * 0.88f, size.height * 0.06f)
                 )
-                // Bottom-left indigo corona bloom
+                // Bottom-left blue corona bloom
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(
-                            NeonIndigo.copy(alpha = 0.10f),
-                            NeonViolet.copy(alpha = 0.03f),
+                            palette.glowSecondary,
+                            palette.glowSecondary.copy(alpha = palette.glowSecondary.alpha * 0.3f),
                             Color.Transparent
                         ),
                         center = Offset(size.width * 0.12f, size.height * 0.85f),
@@ -124,7 +126,7 @@ fun EclipseCanvasBackground(
 }
 
 /**
- * Translucent glassmorphic surface with crisp neon-tinted gradient hairline border.
+ * Crisp glassmorphic surface with neon-tinted hairline border adapting to Obsidian Blue & AMOLED Ghost.
  */
 @Composable
 fun GlassCard(
@@ -136,28 +138,29 @@ fun GlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     val borderBrush = if (accentBorder != null) {
         Brush.linearGradient(
             listOf(
                 accentBorder.copy(alpha = 0.65f),
-                GlassBorderLight,
+                palette.borderGlass,
                 accentBorder.copy(alpha = 0.25f)
             )
         )
     } else {
         Brush.linearGradient(
             listOf(
-                GlassBorderLight,
+                palette.borderGlass,
                 GlassBorderIndigo.copy(alpha = 0.28f),
-                GlassBorderCyan.copy(alpha = 0.20f)
+                GlassBorderCyan.copy(alpha = 0.22f)
             )
         )
     }
 
     val fillBrush = Brush.verticalGradient(
         listOf(
-            if (elevated) GlassFillElevated else GlassFill,
-            ObsidianVoid.copy(alpha = 0.86f)
+            if (elevated) palette.cardElevated else palette.cardSurface,
+            palette.cardSurface
         )
     )
 
@@ -275,6 +278,7 @@ fun ObsidianTextField(
     trailingIcon: (@Composable () -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
+    val palette = LocalEclipsePalette.current
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
@@ -309,9 +313,9 @@ fun ObsidianTextField(
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedBorderColor = NeonCyan,
-            unfocusedBorderColor = Zinc800,
-            focusedContainerColor = ObsidianElevated.copy(alpha = 0.7f),
-            unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.45f),
+            unfocusedBorderColor = palette.borderSubtle,
+            focusedContainerColor = palette.inputFocusedBg,
+            unfocusedContainerColor = palette.inputUnfocusedBg,
             focusedLabelColor = NeonCyan,
             unfocusedLabelColor = Zinc400,
             cursorColor = NeonCyan
@@ -326,17 +330,18 @@ fun NeonSwitch(
     modifier: Modifier = Modifier,
     activeColor: Color = NeonCyan
 ) {
+    val palette = LocalEclipsePalette.current
     Switch(
         checked = checked,
         onCheckedChange = onCheckedChange,
         modifier = modifier,
         colors = SwitchDefaults.colors(
-            checkedThumbColor = ObsidianVoid,
+            checkedThumbColor = palette.voidBg,
             checkedTrackColor = activeColor,
             checkedBorderColor = activeColor,
             uncheckedThumbColor = Zinc400,
-            uncheckedTrackColor = ObsidianElevated,
-            uncheckedBorderColor = Zinc800
+            uncheckedTrackColor = palette.cardElevated,
+            uncheckedBorderColor = palette.borderSubtle
         )
     )
 }

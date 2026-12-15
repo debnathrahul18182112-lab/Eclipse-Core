@@ -72,6 +72,7 @@ import com.example.ui.components.ObsidianTextField
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
 import com.example.ui.theme.NeonViolet
@@ -274,9 +275,11 @@ private fun DynamicLabEditorDialog(
     var enabled by remember(existing) { mutableStateOf(existing?.enabled ?: true) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val palette = LocalEclipsePalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ObsidianElevated,
+        containerColor = palette.dialogOpaque,
+        tonalElevation = 0.dp,
         titleContentColor = Zinc100,
         textContentColor = Zinc400,
         title = { Text(if (existing == null) "Add Dynamic Lab Module" else "Edit Dynamic Lab") },
@@ -325,7 +328,7 @@ private fun DynamicLabEditorDialog(
                                 selectedContainerColor = NeonCyan.copy(alpha = 0.2f),
                                 selectedLabelColor = NeonCyan,
                                 selectedLeadingIconColor = NeonCyan,
-                                containerColor = ObsidianVoid,
+                                containerColor = palette.inputUnfocusedBg,
                                 labelColor = Zinc400,
                                 iconColor = Zinc400
                             )
@@ -410,6 +413,7 @@ private fun LabWebViewPreviewDialog(
     module: DynamicLabModule,
     onDismiss: () -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     val isValidUrl = module.mode != LabModuleMode.URL || isSafeHttpUrl(module.content)
     Dialog(
         onDismissRequest = onDismiss,
@@ -420,14 +424,15 @@ private fun LabWebViewPreviewDialog(
                 .fillMaxSize()
                 .padding(16.dp),
             shape = RoundedCornerShape(22.dp),
-            color = ObsidianVoid,
+            color = palette.dialogOpaque,
+            tonalElevation = 0.dp,
             border = androidx.compose.foundation.BorderStroke(1.dp, NeonCyan.copy(alpha = 0.5f))
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ObsidianElevated)
+                        .background(palette.cardElevated)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween

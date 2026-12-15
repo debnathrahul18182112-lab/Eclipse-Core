@@ -76,6 +76,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.parseHexColorOrNull
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
 import com.example.ui.theme.NeonViolet
@@ -410,9 +411,11 @@ fun AppControlScreen(
     }
 
     if (showDeleteAppDialog) {
+        val dialogPalette = LocalEclipsePalette.current
         AlertDialog(
             onDismissRequest = { showDeleteAppDialog = false },
-            containerColor = ObsidianElevated,
+            containerColor = dialogPalette.dialogOpaque,
+            tonalElevation = 0.dp,
             titleContentColor = Zinc100,
             textContentColor = Zinc400,
             title = { Text("Remove ${app.name}?") },
@@ -1072,9 +1075,11 @@ private fun RemoteVariableDialog(
     var key by remember(initialKey) { mutableStateOf(initialKey) }
     var value by remember(initialValue) { mutableStateOf(initialValue) }
 
+    val dialogPalette = LocalEclipsePalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ObsidianElevated,
+        containerColor = dialogPalette.dialogOpaque,
+        tonalElevation = 0.dp,
         titleContentColor = Zinc100,
         textContentColor = Zinc400,
         title = { Text(if (isEdit) "Edit Remote Variable" else "Add Remote Variable") },

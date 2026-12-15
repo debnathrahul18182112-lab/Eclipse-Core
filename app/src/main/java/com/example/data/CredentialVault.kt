@@ -15,11 +15,14 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+import com.example.ui.theme.EclipseAppTheme
+
 data class VaultSnapshot(
     val hasPin: Boolean,
     val hasToken: Boolean,
     val tokenMasked: String,
-    val repoSettings: GitHubRepoSettings
+    val repoSettings: GitHubRepoSettings,
+    val appTheme: EclipseAppTheme = EclipseAppTheme.OBSIDIAN_BLUE
 )
 
 /**
@@ -50,6 +53,7 @@ class CredentialVault(context: Context) {
         private const val KEY_GH_CONTROL_REPO = "gh_control_repo"
         private const val KEY_GH_CONFIG_PATH = "gh_config_path"
         private const val KEY_GH_BRANCH = "gh_branch"
+        private const val KEY_APP_THEME = "app_theme"
     }
 
     suspend fun getSnapshot(): VaultSnapshot = withContext(Dispatchers.IO) {
@@ -64,11 +68,13 @@ class CredentialVault(context: Context) {
             configPath = prefs.getString(KEY_GH_CONFIG_PATH, null)?.ifBlank { defaults.configPath } ?: defaults.configPath,
             branch = prefs.getString(KEY_GH_BRANCH, null)?.ifBlank { defaults.branch } ?: defaults.branch
         )
+        val appTheme = EclipseAppTheme.fromKey(prefs.getString(KEY_APP_THEME, null))
         VaultSnapshot(
             hasPin = hasPin,
             hasToken = hasToken,
             tokenMasked = hint,
-            repoSettings = repoSettings
+            repoSettings = repoSettings,
+            appTheme = appTheme
         )
     }
 
@@ -172,8 +178,18 @@ class CredentialVault(context: Context) {
             .apply()
     }
 
+    suspend fun saveAppTheme(theme: EclipseAppTheme) = withContext(Dispatchers.IO) {
+        prefs.edit()
+            .putString(KEY_APP_THEME, theme.key)
+            .apply()
+    }
+
     suspend fun resetVault() = withContext(Dispatchers.IO) {
+        val preservedTheme = prefs.getString(KEY_APP_THEME, null)
         prefs.edit().clear().apply()
+        if (preservedTheme != null) {
+            prefs.edit().putString(KEY_APP_THEME, preservedTheme).apply()
+        }
     }
 
     private fun hashPin(pin: String, salt: String): String {

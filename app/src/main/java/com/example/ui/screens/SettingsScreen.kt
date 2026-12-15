@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -15,17 +18,21 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -45,11 +52,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.GitHubRepoSettings
 import com.example.data.HIKARI_DECK_LIVE_URL
@@ -59,9 +68,14 @@ import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.ObsidianTextField
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
+import com.example.ui.theme.AmoledElevated
+import com.example.ui.theme.AmoledVoid
+import com.example.ui.theme.EclipseAppTheme
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
 import com.example.ui.theme.ObsidianElevated
+import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusRose
@@ -73,6 +87,8 @@ import com.example.ui.theme.Zinc500
 fun SettingsScreen(
     uiState: EclipseUiState,
     bottomContentPadding: Dp,
+    onSelectTheme: (EclipseAppTheme) -> Unit,
+    onCheckForUpdates: () -> Unit,
     onSaveRepoSettings: (GitHubRepoSettings) -> Unit,
     onUpdateToken: (String) -> Unit,
     onUpdatePin: (String) -> Boolean,
@@ -95,6 +111,7 @@ fun SettingsScreen(
     var pinError by remember { mutableStateOf<String?>(null) }
 
     var showResetConfirm by remember { mutableStateOf(false) }
+    val palette = LocalEclipsePalette.current
 
     Column(
         modifier = Modifier
@@ -105,8 +122,129 @@ fun SettingsScreen(
     ) {
         SectionHeader(
             title = "Control Center Settings",
-            subtitle = "Zero-backend GitHub REST API & encrypted device vault"
+            subtitle = "Theme, instant auto-updater, GitHub REST API & encrypted vault"
         )
+
+        // Appearance & Theme Switcher Card
+        GlassCard(
+            modifier = Modifier.fillMaxWidth(),
+            accentBorder = NeonCyan
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Palette,
+                        contentDescription = null,
+                        tint = NeonCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = "Appearance Theme",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Zinc100
+                    )
+                }
+                StatusPill(
+                    text = uiState.appTheme.label.uppercase(),
+                    color = NeonCyan,
+                    leadingDot = false
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Switch between Obsidian Blue and pure-black AMOLED Ghost with 100% opaque dialogs.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Zinc400
+            )
+            Spacer(Modifier.height(12.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                EclipseAppTheme.entries.forEach { themeOption ->
+                    val selected = uiState.appTheme == themeOption
+                    val bgPreview = if (themeOption == EclipseAppTheme.OBSIDIAN_BLUE) ObsidianVoid else AmoledVoid
+                    val cardPreview = if (themeOption == EclipseAppTheme.OBSIDIAN_BLUE) ObsidianElevated else AmoledElevated
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (selected) NeonCyan.copy(alpha = 0.12f) else palette.inputUnfocusedBg)
+                            .border(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) NeonCyan else palette.borderSubtle,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .clickable { onSelectTheme(themeOption) }
+                            .padding(12.dp)
+                            .testTag("theme_option_${themeOption.key}")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(bgPreview)
+                                        .border(1.dp, palette.borderSubtle, CircleShape)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(cardPreview)
+                                        .border(1.dp, NeonCyan.copy(alpha = 0.6f), CircleShape)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(18.dp)
+                                        .clip(CircleShape)
+                                        .background(NeonCyan)
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Selected theme",
+                                    tint = NeonCyan,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = themeOption.label,
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                            color = if (selected) NeonCyan else Zinc100
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (themeOption == EclipseAppTheme.OBSIDIAN_BLUE) {
+                                "#0A0E1A • Cyan glow"
+                            } else {
+                                "#000000 • #0E0E12 cards"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Zinc400,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
 
         // GitHub Target Repository Configuration
         GlassCard(
@@ -421,13 +559,12 @@ fun SettingsScreen(
             }
         }
 
-        // About & Developer Credit Card
+        // App Updates & About Card
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("settings_about_card"),
-            accentBorder = NeonCyan,
-            onClick = { onOpenUrl("https://github.com/debnathrahul18182112-lab") }
+            accentBorder = NeonCyan
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -435,19 +572,23 @@ fun SettingsScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "About",
+                    text = "About & Auto-Updater",
                     style = MaterialTheme.typography.labelMedium,
                     color = NeonCyan
                 )
                 StatusPill(
-                    text = "v1.0",
+                    text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                     color = NeonIndigo,
                     leadingDot = false
                 )
             }
             Spacer(Modifier.height(12.dp))
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onOpenUrl("https://github.com/debnathrahul18182112-lab") }
+                    .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -492,13 +633,39 @@ fun SettingsScreen(
                     modifier = Modifier.size(18.dp)
                 )
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            val updateState = uiState.selfUpdate
+            val statusLine = updateState.errorMessage ?: updateState.statusMessage
+            if (!statusLine.isNullOrBlank()) {
+                Text(
+                    text = statusLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (updateState.errorMessage != null) StatusAmber else StatusEmerald
+                )
+                Spacer(Modifier.height(10.dp))
+            }
+
+            NeonPrimaryButton(
+                text = if (updateState.isChecking) "Checking for Updates..." else "Check for Updates",
+                icon = Icons.Filled.SystemUpdate,
+                loading = updateState.isChecking,
+                enabled = !updateState.isChecking && !updateState.isDownloading,
+                accentGradient = listOf(NeonCyan, NeonIndigo),
+                onClick = onCheckForUpdates,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_check_updates_button")
+            )
         }
     }
 
     if (showResetConfirm) {
         AlertDialog(
             onDismissRequest = { showResetConfirm = false },
-            containerColor = ObsidianElevated,
+            containerColor = palette.dialogOpaque,
+            tonalElevation = 0.dp,
             titleContentColor = Zinc100,
             textContentColor = Zinc400,
             title = { Text("Wipe Local Vault?") },

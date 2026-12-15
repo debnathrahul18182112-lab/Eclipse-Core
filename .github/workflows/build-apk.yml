@@ -93,6 +93,18 @@ jobs:
           echo "KEY_PASSWORD=${KEY_PASS}" >> "${GITHUB_ENV}"
           echo "KEY_ALIAS=${ACTIVE_ALIAS}" >> "${GITHUB_ENV}"
 
+      - name: Extract app versionName
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_VERSION="$(grep -E 'versionName[[:space:]]*=[[:space:]]*"[^"]+"' app/build.gradle.kts | head -n 1 | sed -E 's/.*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')"
+          if [ -z "${APP_VERSION}" ]; then
+            echo "Failed to extract versionName from app/build.gradle.kts"
+            exit 1
+          fi
+          echo "Detected Eclipse Core versionName: ${APP_VERSION}"
+          echo "APP_VERSION=${APP_VERSION}" >> "${GITHUB_ENV}"
+
       - name: Build release APK
         shell: bash
         run: |
@@ -104,7 +116,7 @@ jobs:
             -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
             -Pandroid.injected.signing.key.password="${KEY_PASSWORD}"
 
-      - name: Prepare Eclipse-Core-latest.apk
+      - name: Prepare dual release APKs
         shell: bash
         run: |
           set -euo pipefail
@@ -113,13 +125,16 @@ jobs:
             echo "Release APK not found in app/build/outputs/apk/release"
             exit 1
           fi
-          cp "${APK_PATH}" Eclipse-Core-latest.apk
-          ls -lh Eclipse-Core-latest.apk
+          cp "${APK_PATH}" "Eclipse-Core-v${APP_VERSION}.apk"
+          cp "${APK_PATH}" "Eclipse-Core-latest.apk"
+          ls -lh "Eclipse-Core-v${APP_VERSION}.apk" "Eclipse-Core-latest.apk"
 
-      - name: Upload APK to GitHub Releases
+      - name: Upload dual APKs to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: Eclipse Core (Latest)
+          tag_name: v${{ env.APP_VERSION }}
+          name: Eclipse Core v${{ env.APP_VERSION }}
           make_latest: true
-          files: Eclipse-Core-latest.apk
+          files: |
+            Eclipse-Core-v${{ env.APP_VERSION }}.apk
+            Eclipse-Core-latest.apk

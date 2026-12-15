@@ -74,6 +74,7 @@ import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.components.parseHexColorOrNull
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
 import com.example.ui.theme.NeonViolet
@@ -703,9 +704,11 @@ fun AppProfileEditorDialog(
     var detectingIcon by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val palette = LocalEclipsePalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = ObsidianElevated,
+        containerColor = palette.dialogOpaque,
+        tonalElevation = 0.dp,
         titleContentColor = Zinc100,
         textContentColor = Zinc400,
         title = {

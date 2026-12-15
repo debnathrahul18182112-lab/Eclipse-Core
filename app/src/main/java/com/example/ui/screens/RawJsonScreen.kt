@@ -55,17 +55,15 @@ import com.example.ui.components.NeonPrimaryButton
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.StatusPill
 import com.example.ui.theme.JetBrainsMonoFontFamily
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.StatusRose
 import com.example.ui.theme.Zinc100
 import com.example.ui.theme.Zinc400
 import com.example.ui.theme.Zinc500
-import com.example.ui.theme.Zinc800
 import org.json.JSONObject
 
 @Composable
@@ -229,6 +227,7 @@ fun RawJsonScreen(
         }
 
         // Monospace JSON Editor
+        val palette = LocalEclipsePalette.current
         OutlinedTextField(
             value = editorText,
             onValueChange = {
@@ -258,9 +257,9 @@ fun RawJsonScreen(
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedBorderColor = NeonCyan,
-                unfocusedBorderColor = Zinc800,
-                focusedContainerColor = ObsidianVoid.copy(alpha = 0.9f),
-                unfocusedContainerColor = ObsidianElevated.copy(alpha = 0.65f),
+                unfocusedBorderColor = palette.borderSubtle,
+                focusedContainerColor = palette.inputFocusedBg,
+                unfocusedContainerColor = palette.inputUnfocusedBg,
                 focusedLabelColor = NeonCyan,
                 unfocusedLabelColor = Zinc400,
                 cursorColor = NeonCyan
@@ -292,6 +291,7 @@ fun RawJsonEditorModal(
     onCopyText: (label: String, value: String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -301,14 +301,15 @@ fun RawJsonEditorModal(
                 .fillMaxSize()
                 .padding(14.dp),
             shape = RoundedCornerShape(24.dp),
-            color = ObsidianVoid,
+            color = palette.dialogOpaque,
+            tonalElevation = 0.dp,
             border = androidx.compose.foundation.BorderStroke(1.dp, NeonCyan.copy(alpha = 0.45f))
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ObsidianElevated)
+                        .background(palette.cardElevated)
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween

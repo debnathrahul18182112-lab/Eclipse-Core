@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.isSafeHttpUrl
+import com.example.ui.components.AppUpdateDialog
 import com.example.ui.components.EclipseCanvasBackground
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeonPrimaryButton
@@ -89,18 +90,14 @@ import com.example.ui.screens.FleetDashboardScreen
 import com.example.ui.screens.RawJsonEditorModal
 import com.example.ui.screens.RawJsonScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.GlassFillElevated
+import com.example.ui.theme.EclipseCoreTheme
+import com.example.ui.theme.LocalEclipsePalette
 import com.example.ui.theme.NeonCyan
 import com.example.ui.theme.NeonIndigo
-import com.example.ui.theme.ObsidianElevated
-import com.example.ui.theme.ObsidianSurface
-import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.StatusAmber
 import com.example.ui.theme.StatusEmerald
 import com.example.ui.theme.Zinc100
 import com.example.ui.theme.Zinc400
-import com.example.ui.theme.Zinc500
-import com.example.ui.theme.Zinc800
 
 private data class NavDestination(
     val tab: MainTab,
@@ -151,80 +148,84 @@ fun EclipseCoreApp(
         }
     }
 
-    if (!uiState.initialized) {
-        EclipseCanvasBackground {}
-        return
-    }
+    EclipseCoreTheme(appTheme = uiState.appTheme) {
+        val palette = LocalEclipsePalette.current
 
-    if (!uiState.isUnlocked) {
-        DeveloperLockScreen(
-            hasPinConfigured = uiState.hasPinConfigured,
-            initialRepoSettings = uiState.repoSettings,
-            errorMessage = uiState.lockError,
-            onCompleteSetup = viewModel::completeInitialSetup,
-            onUnlockWithPin = viewModel::unlockWithPin,
-            onClearError = viewModel::clearLockError,
-            onResetVault = viewModel::resetVaultAndLock
-        )
-        return
-    }
-
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 700.dp
-
-        EclipseCanvasBackground {
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (useNavigationRail) {
-                    NavigationRail(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .statusBarsPadding()
-                            .navigationBarsPadding(),
-                        containerColor = ObsidianSurface.copy(alpha = 0.92f),
-                        contentColor = Zinc100
-                    ) {
-                        Spacer(Modifier.height(16.dp))
-                        Destinations.forEach { dest ->
-                            val selected = uiState.selectedAppId == null && uiState.activeTab == dest.tab
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { viewModel.selectTab(dest.tab) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                                        contentDescription = dest.label
-                                    )
-                                },
-                                label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
-                                colors = NavigationRailItemDefaults.colors(
-                                    selectedIconColor = NeonCyan,
-                                    selectedTextColor = NeonCyan,
-                                    indicatorColor = NeonCyan.copy(alpha = 0.16f),
-                                    unselectedIconColor = Zinc400,
-                                    unselectedTextColor = Zinc400
-                                ),
-                                modifier = Modifier.testTag("nav_tab_${dest.tab.name.lowercase()}")
-                            )
-                        }
-                    }
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                !uiState.initialized -> {
+                    EclipseCanvasBackground {}
                 }
 
-                Scaffold(
-                    modifier = Modifier.weight(1f),
-                    containerColor = Color.Transparent,
-                    contentWindowInsets = WindowInsets.statusBars,
-                    snackbarHost = {
-                        SnackbarHost(hostState = snackbarHostState) { data ->
-                            Snackbar(
-                                snackbarData = data,
-                                containerColor = ObsidianElevated,
-                                contentColor = Zinc100,
-                                actionColor = NeonCyan,
-                                shape = RoundedCornerShape(14.dp)
-                            )
-                        }
-                    },
-                    bottomBar = {
+                !uiState.isUnlocked -> {
+                    DeveloperLockScreen(
+                        hasPinConfigured = uiState.hasPinConfigured,
+                        initialRepoSettings = uiState.repoSettings,
+                        errorMessage = uiState.lockError,
+                        onCompleteSetup = viewModel::completeInitialSetup,
+                        onUnlockWithPin = viewModel::unlockWithPin,
+                        onClearError = viewModel::clearLockError,
+                        onResetVault = viewModel::resetVaultAndLock
+                    )
+                }
+
+                else -> {
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val useNavigationRail = maxWidth >= 700.dp
+
+                        EclipseCanvasBackground {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                if (useNavigationRail) {
+                                    NavigationRail(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .statusBarsPadding()
+                                            .navigationBarsPadding(),
+                                        containerColor = palette.navBarSurface,
+                                        contentColor = Zinc100
+                                    ) {
+                                        Spacer(Modifier.height(16.dp))
+                                        Destinations.forEach { dest ->
+                                            val selected = uiState.selectedAppId == null && uiState.activeTab == dest.tab
+                                            NavigationRailItem(
+                                                selected = selected,
+                                                onClick = { viewModel.selectTab(dest.tab) },
+                                                icon = {
+                                                    Icon(
+                                                        imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                                                        contentDescription = dest.label
+                                                    )
+                                                },
+                                                label = { Text(dest.label, style = MaterialTheme.typography.labelSmall) },
+                                                colors = NavigationRailItemDefaults.colors(
+                                                    selectedIconColor = NeonCyan,
+                                                    selectedTextColor = NeonCyan,
+                                                    indicatorColor = NeonCyan.copy(alpha = 0.16f),
+                                                    unselectedIconColor = Zinc400,
+                                                    unselectedTextColor = Zinc400
+                                                ),
+                                                modifier = Modifier.testTag("nav_tab_${dest.tab.name.lowercase()}")
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Scaffold(
+                                    modifier = Modifier.weight(1f),
+                                    containerColor = Color.Transparent,
+                                    contentWindowInsets = WindowInsets.statusBars,
+                                    snackbarHost = {
+                                        SnackbarHost(hostState = snackbarHostState) { data ->
+                                            Snackbar(
+                                                snackbarData = data,
+                                                containerColor = palette.dialogOpaque,
+                                                contentColor = Zinc100,
+                                                actionColor = NeonCyan,
+                                                shape = RoundedCornerShape(14.dp)
+                                            )
+                                        }
+                                    },
+                                    bottomBar = {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -257,7 +258,7 @@ fun EclipseCoreApp(
 
                             if (!useNavigationRail) {
                                 NavigationBar(
-                                    containerColor = ObsidianSurface.copy(alpha = 0.96f),
+                                    containerColor = palette.navBarSurface,
                                     contentColor = Zinc100,
                                     windowInsets = WindowInsets.navigationBars
                                 ) {
@@ -398,6 +399,8 @@ fun EclipseCoreApp(
                                     MainTab.SETTINGS -> SettingsScreen(
                                         uiState = uiState,
                                         bottomContentPadding = 24.dp,
+                                        onSelectTheme = viewModel::setAppTheme,
+                                        onCheckForUpdates = { viewModel.checkForAppUpdate(silent = false) },
                                         onSaveRepoSettings = { settings ->
                                             viewModel.updateRepoSettings(settings, syncImmediately = true)
                                         },
@@ -428,6 +431,20 @@ fun EclipseCoreApp(
                     onDismiss = { showRawJsonModal = false }
                 )
             }
+                        }
+                    }
+                }
+            }
+
+            // Root-level 100% opaque In-App Auto-Updater Dialog
+            if (uiState.selfUpdate.showDialog && uiState.selfUpdate.updateInfo?.updateAvailable == true) {
+                AppUpdateDialog(
+                    updateState = uiState.selfUpdate,
+                    onStartUpdate = viewModel::startInAppUpdateDownload,
+                    onInstallVerifiedApk = viewModel::installVerifiedApk,
+                    onDismiss = viewModel::dismissUpdateDialog
+                )
+            }
         }
     }
 }
@@ -440,20 +457,21 @@ private fun StickyPublishBar(
     onOpenRawJsonModal: () -> Unit,
     onPublish: () -> Unit
 ) {
+    val palette = LocalEclipsePalette.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
                     listOf(
-                        ObsidianVoid.copy(alpha = 0.78f),
-                        GlassFillElevated
+                        palette.surface,
+                        palette.cardElevated
                     )
                 )
             )
             .border(
                 width = 1.dp,
-                color = if (hasUnsavedChanges) NeonCyan.copy(alpha = 0.45f) else Zinc800
+                color = if (hasUnsavedChanges) NeonCyan.copy(alpha = 0.50f) else palette.borderSubtle
             )
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,

@@ -3,8 +3,11 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.AppReleaseInfo
 import com.example.data.AppRemoteProfile
+import com.example.data.AppSelfUpdater
+import com.example.data.AppUpdateInfo
 import com.example.data.CredentialVault
 import com.example.data.DEFAULT_COMMIT_MESSAGE
 import com.example.data.DynamicLabModule
@@ -12,11 +15,14 @@ import com.example.data.EclipseAppsConfig
 import com.example.data.EclipseConfigCodec
 import com.example.data.GitHubConfigRepo
 import com.example.data.GitHubRepoSettings
+import com.example.data.InstallLaunchOutcome
 import com.example.data.NoticeBanner
 import com.example.data.RepoFileSnapshot
 import com.example.data.VersionBumpSnapshot
 import com.example.data.WorkflowInfo
 import com.example.data.WorkflowRunInfo
+import com.example.ui.theme.EclipseAppTheme
+import java.io.File
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -60,6 +66,17 @@ data class RepoTelemetryState(
     val isCommittingQuickFile: Boolean = false
 )
 
+data class SelfUpdateState(
+    val isChecking: Boolean = false,
+    val updateInfo: AppUpdateInfo? = null,
+    val showDialog: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadProgress: Float = 0f,
+    val downloadedApkPath: String? = null,
+    val statusMessage: String? = null,
+    val errorMessage: String? = null
+)
+
 data class EclipseUiState(
     val initialized: Boolean = false,
     val isUnlocked: Boolean = false,
@@ -67,6 +84,8 @@ data class EclipseUiState(
     val hasTokenConfigured: Boolean = false,
     val maskedToken: String = "",
     val lockError: String? = null,
+    val appTheme: EclipseAppTheme = EclipseAppTheme.OBSIDIAN_BLUE,
+    val selfUpdate: SelfUpdateState = SelfUpdateState(),
     val repoSettings: GitHubRepoSettings = GitHubRepoSettings(),
     val activeTab: MainTab = MainTab.FLEET,
     val selectedAppId: String? = null,
@@ -90,12 +109,14 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
 
     private val vault = CredentialVault(application.applicationContext)
     private val githubApi = GitHubConfigRepo()
+    private val selfUpdater = AppSelfUpdater()
 
     private val _uiState = MutableStateFlow(EclipseUiState())
     val uiState: StateFlow<EclipseUiState> = _uiState.asStateFlow()
 
     init {
         loadVaultState()
+        checkForAppUpdate(silent = true)
     }
 
     private fun loadVaultState() {
@@ -107,11 +128,208 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                     hasPinConfigured = snapshot.hasPin,
                     hasTokenConfigured = snapshot.hasToken,
                     maskedToken = snapshot.tokenMasked,
+                    appTheme = snapshot.appTheme,
                     repoSettings = snapshot.repoSettings,
                     syncStatus = if (snapshot.hasToken) SyncStatus.SYNCING else SyncStatus.LOCAL_PREVIEW
                 )
             }
         }
+    }
+
+    fun setAppTheme(theme: EclipseAppTheme) {
+        _uiState.update { it.copy(appTheme = theme) }
+        viewModelScope.launch {
+            vault.saveAppTheme(theme)
+        }
+    }
+
+    fun checkForAppUpdate(silent: Boolean = false) {
+        if (_uiState.value.selfUpdate.isChecking || _uiState.value.selfUpdate.isDownloading) return
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    selfUpdate = state.selfUpdate.copy(
+                        isChecking = true,
+                        errorMessage = null,
+                        statusMessage = if (silent) state.selfUpdate.statusMessage else "Checking GitHub for Eclipse Core updates..."
+                    )
+                )
+            }
+            val token = vault.readGitHubToken()
+            val result = selfUpdater.checkForUpdate(
+                currentVersionCode = BuildConfig.VERSION_CODE,
+                currentVersionName = BuildConfig.VERSION_NAME,
+                token = token
+            )
+            result.fold(
+                onSuccess = { info ->
+                    _uiState.update { state ->
+                        val statusMsg = if (info.updateAvailable) {
+                            "Update available: v${info.latestVersion} (code ${info.latestVersionCode})"
+                        } else {
+                            "Up to date — v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})"
+                        }
+                        state.copy(
+                            selfUpdate = state.selfUpdate.copy(
+                                isChecking = false,
+                                updateInfo = info,
+                                showDialog = info.updateAvailable,
+                                errorMessage = null,
+                                statusMessage = statusMsg
+                            ),
+                            toastMessage = when {
+                                silent -> state.toastMessage
+                                info.updateAvailable -> "Eclipse Core v${info.latestVersion} is ready to install."
+                                else -> "Eclipse Core is up to date (v${BuildConfig.VERSION_NAME})."
+                            }
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            selfUpdate = state.selfUpdate.copy(
+                                isChecking = false,
+                                errorMessage = if (silent) null else (err.message ?: "Unable to check for updates."),
+                                statusMessage = if (silent) state.selfUpdate.statusMessage else "Update check failed."
+                            ),
+                            toastMessage = if (silent) state.toastMessage else (err.message ?: "Update check failed.")
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        if (_uiState.value.selfUpdate.isDownloading) return
+        _uiState.update { state ->
+            state.copy(selfUpdate = state.selfUpdate.copy(showDialog = false, errorMessage = null))
+        }
+    }
+
+    fun startInAppUpdateDownload() {
+        val info = _uiState.value.selfUpdate.updateInfo ?: return
+        if (_uiState.value.selfUpdate.isDownloading) return
+        viewModelScope.launch {
+            _uiState.update { state ->
+                state.copy(
+                    selfUpdate = state.selfUpdate.copy(
+                        isDownloading = true,
+                        downloadProgress = 0f,
+                        downloadedApkPath = null,
+                        errorMessage = null,
+                        statusMessage = "Downloading Eclipse Core v${info.latestVersion}..."
+                    )
+                )
+            }
+            val token = vault.readGitHubToken()
+            val ctx = getApplication<Application>().applicationContext
+            val downloadResult = selfUpdater.downloadAndVerifyApk(
+                context = ctx,
+                downloadUrl = info.resolvedDownloadUrl,
+                versionName = info.latestVersion,
+                token = token,
+                onProgress = { progress ->
+                    _uiState.update { state ->
+                        state.copy(
+                            selfUpdate = state.selfUpdate.copy(
+                                downloadProgress = progress,
+                                statusMessage = if (progress >= 0.999f) {
+                                    "Verifying package & signing certificate..."
+                                } else if (progress >= 0f) {
+                                    "Downloading APK... ${(progress * 100).toInt()}%"
+                                } else {
+                                    "Downloading APK..."
+                                }
+                            )
+                        )
+                    }
+                }
+            )
+
+            downloadResult.fold(
+                onSuccess = { apkFile ->
+                    val launchResult = selfUpdater.launchApkInstaller(ctx, apkFile)
+                    launchResult.fold(
+                        onSuccess = { outcome ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    selfUpdate = state.selfUpdate.copy(
+                                        isDownloading = false,
+                                        downloadProgress = 1f,
+                                        downloadedApkPath = apkFile.absolutePath,
+                                        errorMessage = null,
+                                        statusMessage = when (outcome) {
+                                            InstallLaunchOutcome.INSTALLER_LAUNCHED ->
+                                                "Signature verified. Android package installer opened."
+                                            InstallLaunchOutcome.UNKNOWN_SOURCES_PERMISSION_REQUIRED ->
+                                                "Enable 'Install unknown apps' for Eclipse Core, then tap Install Verified APK."
+                                        }
+                                    )
+                                )
+                            }
+                        },
+                        onFailure = { installErr ->
+                            _uiState.update { state ->
+                                state.copy(
+                                    selfUpdate = state.selfUpdate.copy(
+                                        isDownloading = false,
+                                        downloadedApkPath = apkFile.absolutePath,
+                                        errorMessage = installErr.message ?: "Unable to launch package installer."
+                                    )
+                                )
+                            }
+                        }
+                    )
+                },
+                onFailure = { err ->
+                    _uiState.update { state ->
+                        state.copy(
+                            selfUpdate = state.selfUpdate.copy(
+                                isDownloading = false,
+                                downloadProgress = 0f,
+                                downloadedApkPath = null,
+                                errorMessage = err.message ?: "APK download or verification failed."
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun installVerifiedApk() {
+        val path = _uiState.value.selfUpdate.downloadedApkPath ?: return
+        val file = File(path)
+        val ctx = getApplication<Application>().applicationContext
+        val result = selfUpdater.launchApkInstaller(ctx, file)
+        result.fold(
+            onSuccess = { outcome ->
+                _uiState.update { state ->
+                    state.copy(
+                        selfUpdate = state.selfUpdate.copy(
+                            errorMessage = null,
+                            statusMessage = when (outcome) {
+                                InstallLaunchOutcome.INSTALLER_LAUNCHED ->
+                                    "Android package installer opened."
+                                InstallLaunchOutcome.UNKNOWN_SOURCES_PERMISSION_REQUIRED ->
+                                    "Grant 'Install unknown apps' permission, then tap Install Verified APK."
+                            }
+                        )
+                    )
+                }
+            },
+            onFailure = { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        selfUpdate = state.selfUpdate.copy(
+                            errorMessage = err.message ?: "Failed to launch installer."
+                        )
+                    )
+                }
+            }
+        )
     }
 
     fun clearLockError() {
@@ -194,12 +412,14 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
 
     fun resetVaultAndLock() {
         viewModelScope.launch {
+            val currentTheme = _uiState.value.appTheme
             vault.resetVault()
             _uiState.value = EclipseUiState(
                 initialized = true,
                 isUnlocked = false,
                 hasPinConfigured = false,
                 hasTokenConfigured = false,
+                appTheme = currentTheme,
                 toastMessage = "Local vault cleared."
             )
         }

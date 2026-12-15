@@ -118,7 +118,7 @@ fun VersionBumpAndReleaseCard(
                         color = Zinc100
                     )
                     Text(
-                        text = "Updates app/build.gradle.kts & remote.json in ${app.sourceRepo}",
+                        text = "Updates ${snapshot?.gradlePath ?: "app/build.gradle(.kts)"} & remote.json in ${app.sourceRepo}",
                         style = MaterialTheme.typography.labelSmall,
                         color = Zinc400,
                         maxLines = 1,
@@ -147,7 +147,7 @@ fun VersionBumpAndReleaseCard(
         when {
             telemetry.loadingVersionBump && snapshot == null -> {
                 Text(
-                    text = "Reading app/build.gradle.kts and remote.json from ${app.sourceRepo}...",
+                    text = "Reading Gradle config and remote.json from ${app.sourceRepo}...",
                     style = MaterialTheme.typography.bodySmall,
                     color = Zinc400
                 )
@@ -155,7 +155,7 @@ fun VersionBumpAndReleaseCard(
 
             snapshot == null || snapshot.gradleContent.isBlank() -> {
                 Text(
-                    text = telemetry.versionBumpError ?: "Could not load app/build.gradle.kts from ${app.sourceRepo}.",
+                    text = telemetry.versionBumpError ?: "Could not load app/build.gradle.kts or app/build.gradle from ${app.sourceRepo}.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusAmber
                 )
@@ -448,6 +448,7 @@ fun QuickRepoFileEditorCard(
         listOf(
             "remote.json",
             "app/build.gradle.kts",
+            "app/build.gradle",
             ".github/workflows/build-apk.yml"
         )
     }

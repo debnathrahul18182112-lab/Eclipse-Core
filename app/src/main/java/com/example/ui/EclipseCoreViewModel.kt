@@ -672,7 +672,7 @@ class EclipseCoreViewModel(application: Application) : AndroidViewModel(applicat
                         updateTelemetry(appId) {
                             it.copy(
                                 loadingVersionBump = false,
-                                versionBumpError = err.message ?: "Unable to read app/build.gradle.kts."
+                                versionBumpError = err.message ?: "Unable to read app/build.gradle.kts or app/build.gradle."
                             )
                         }
                     }

@@ -555,7 +555,8 @@ class GitHubConfigRepo {
     }
 
     /**
-     * Reads app/build.gradle.kts and remote.json from Source Repo to prepare 1-Tap Version Bump & Release.
+     * Reads app/build.gradle.kts (falling back to app/build.gradle on 404) and remote.json
+     * from Source Repo to prepare 1-Tap Version Bump & Release.
      */
     suspend fun fetchVersionBumpSnapshot(
         owner: String,
@@ -564,14 +565,17 @@ class GitHubConfigRepo {
         token: String?
     ): Result<VersionBumpSnapshot> = withContext(Dispatchers.IO) {
         runCatching {
-            val gradleFile = fetchRepoFile(owner, sourceRepo, "app/build.gradle.kts", branch, token).getOrThrow()
+            val ktsFile = fetchRepoFile(owner, sourceRepo, "app/build.gradle.kts", branch, token).getOrThrow()
+            val gradleFile = if (ktsFile.exists) {
+                ktsFile
+            } else {
+                fetchRepoFile(owner, sourceRepo, "app/build.gradle", branch, token).getOrThrow()
+            }
             val remoteFile = fetchRepoFile(owner, sourceRepo, "remote.json", branch, token).getOrDefault(
                 RepoFileSnapshot("remote.json", "", null, false)
             )
-            val versionCodeRegex = Regex("""\bversionCode\s*=?\s*(\d+)""")
-            val versionNameRegex = Regex("""\bversionName\s*=?\s*"([^"]+)"""")
-            val currentCode = versionCodeRegex.find(gradleFile.content)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            val currentName = versionNameRegex.find(gradleFile.content)?.groupValues?.getOrNull(1).orEmpty()
+
+            val parsedVersion = GradleVersionParser.extract(gradleFile.content)
 
             val currentNotes = if (remoteFile.exists && remoteFile.content.isNotBlank()) {
                 runCatching { JSONObject(remoteFile.content).optString("releaseNotes", "") }.getOrDefault("")
@@ -580,11 +584,11 @@ class GitHubConfigRepo {
             }
 
             VersionBumpSnapshot(
-                gradlePath = "app/build.gradle.kts",
+                gradlePath = gradleFile.path,
                 gradleContent = gradleFile.content,
                 gradleSha = gradleFile.sha,
-                currentVersionCode = currentCode,
-                currentVersionName = currentName,
+                currentVersionCode = parsedVersion.versionCode,
+                currentVersionName = parsedVersion.versionName,
                 remoteJsonContent = remoteFile.content,
                 remoteJsonSha = remoteFile.sha,
                 remoteJsonExists = remoteFile.exists,
@@ -594,8 +598,10 @@ class GitHubConfigRepo {
     }
 
     /**
-     * Surgically updates ONLY versionCode and versionName in app/build.gradle.kts (never modifying
-     * signingConfigs or namespace) and updates latestVersion, latestVersionCode, releaseNotes in remote.json.
+     * Surgically updates ONLY versionCode and versionName in app/build.gradle.kts or app/build.gradle
+     * (supporting Kotlin DSL, Groovy DSL, single/double quotes, and findProperty/env fallbacks while
+     * never modifying signingConfigs or namespace), and updates latestVersion, latestVersionCode,
+     * releaseNotes, and versioned apkUrl/downloadUrl tags in remote.json.
      */
     suspend fun commitVersionBumpAndRelease(
         owner: String,
@@ -609,23 +615,24 @@ class GitHubConfigRepo {
     ): Result<VersionBumpSnapshot> = withContext(Dispatchers.IO) {
         runCatching {
             require(snapshot.gradleContent.isNotBlank()) {
-                "app/build.gradle.kts was not found in $sourceRepo."
+                "Neither app/build.gradle.kts nor app/build.gradle was found in $sourceRepo."
             }
             val cleanName = nextVersionName.trim()
-            require(cleanName.isNotEmpty() && !cleanName.contains("\"") && !cleanName.contains("\n")) {
+            require(
+                cleanName.isNotEmpty() &&
+                    !cleanName.contains("\"") &&
+                    !cleanName.contains("'") &&
+                    !cleanName.contains("\n")
+            ) {
                 "Enter a valid versionName (e.g. 1.2.0)."
             }
             require(nextVersionCode > 0) { "versionCode must be a positive integer." }
 
-            val versionCodeRegex = Regex("""(\bversionCode\s*=?\s*)\d+""")
-            val versionNameRegex = Regex("""(\bversionName\s*=?\s*)"[^"]*"""")
-            require(versionCodeRegex.containsMatchIn(snapshot.gradleContent) && versionNameRegex.containsMatchIn(snapshot.gradleContent)) {
-                "Could not locate versionCode and versionName in app/build.gradle.kts."
-            }
-
-            val updatedGradle = snapshot.gradleContent
-                .replaceFirst(versionCodeRegex, "$1$nextVersionCode")
-                .replaceFirst(versionNameRegex, "$1\"$cleanName\"")
+            val updatedGradle = GradleVersionParser.replace(
+                gradleContent = snapshot.gradleContent,
+                nextVersionCode = nextVersionCode,
+                nextVersionName = cleanName
+            ) ?: error("Could not locate versionCode and versionName in ${snapshot.gradlePath}.")
 
             val gradleCommit = commitRepoFile(
                 owner = owner,
@@ -646,6 +653,11 @@ class GitHubConfigRepo {
             remoteJsonObj.put("latestVersion", cleanName)
             remoteJsonObj.put("latestVersionCode", nextVersionCode)
             remoteJsonObj.put("releaseNotes", releaseNotes.trim())
+            GradleVersionParser.updateVersionedDownloadUrls(
+                remoteJson = remoteJsonObj,
+                oldVersionName = snapshot.currentVersionName,
+                nextVersionName = cleanName
+            )
             val updatedRemoteJson = remoteJsonObj.toString(2)
 
             val remoteCommit = commitRepoFile(
@@ -669,6 +681,210 @@ class GitHubConfigRepo {
                 remoteJsonExists = true,
                 currentReleaseNotes = releaseNotes.trim()
             )
+        }
+    }
+
+    private data class ParsedGradleVersion(
+        val versionCode: Int?,
+        val versionName: String
+    )
+
+    private object GradleVersionParser {
+        private val CODE_DIRECT = Regex("""^([ \t]*versionCode\s*(?:=\s*|\s+))(\d+)([ \t]*(?://.*)?)$""")
+        private val CODE_ELVIS = Regex("""^(.*\?:\s*["']?)(\d+)(["']?.*)$""")
+        private val CODE_TERNARY = Regex("""^(.*\?[^:\n]*:\s*["']?)(\d+)(["']?.*)$""")
+        private val CODE_FALLBACK_CALL = Regex("""^(.*\.(?:getOrElse|orElse)\(\s*["']?)(\d+)(["']?\s*\).*)$""")
+
+        private val NAME_DIRECT = Regex("""^([ \t]*versionName\s*(?:=\s*|\s+))(["'])([^"']*)(\2)([ \t]*(?://.*)?)$""")
+        private val NAME_ELVIS = Regex("""^(.*\?:\s*)(["'])([^"']*)(\2)(.*)$""")
+        private val NAME_TERNARY = Regex("""^(.*\?[^:\n]*:\s*)(["'])([^"']*)(\2)(.*)$""")
+        private val NAME_FALLBACK_CALL = Regex("""^(.*\.(?:getOrElse|orElse)\(\s*)(["'])([^"']*)(\2)(.*)$""")
+
+        private val VERSION_CODE_START = Regex("""^[ \t]*versionCode\b""")
+        private val VERSION_NAME_START = Regex("""^[ \t]*versionName\b""")
+
+        // Matches vX.Y / vX.Y.Z tags (plus optional prerelease like -beta.1) without touching ABI tags (arm64-v8a) or .apk extensions
+        private val SEMVER_TAG_REGEX = Regex(
+            """(?<![A-Za-z0-9])[vV]\d+(?:\.\d+)+(?:-(?:alpha|beta|rc|pre|dev|snapshot)(?:[._-]?\d+)?)?""",
+            RegexOption.IGNORE_CASE
+        )
+        private val PATH_SINGLE_V_TAG_REGEX = Regex("""(?<=/(?:download|tag)/)[vV]\d+(?:\.\d+)*(?:-[0-9A-Za-z._-]+)?(?=/|$)""")
+
+        fun extract(gradleContent: String): ParsedGradleVersion {
+            val lines = gradleContent.lines()
+            var code: Int? = null
+            var name = ""
+
+            var i = 0
+            while (i < lines.size) {
+                val line = lines[i]
+                if (code == null && VERSION_CODE_START.containsMatchIn(line)) {
+                    val window = buildStatementWindow(lines, i)
+                    code = extractCodeFromSegment(window)
+                }
+                if (name.isEmpty() && VERSION_NAME_START.containsMatchIn(line)) {
+                    val window = buildStatementWindow(lines, i)
+                    name = extractNameFromSegment(window).orEmpty()
+                }
+                i++
+            }
+            return ParsedGradleVersion(versionCode = code, versionName = name)
+        }
+
+        fun replace(gradleContent: String, nextVersionCode: Int, nextVersionName: String): String? {
+            val lineEnding = if (gradleContent.contains("\r\n")) "\r\n" else "\n"
+            val lines = gradleContent.split(Regex("\r?\n")).toMutableList()
+            var replacedCode = false
+            var replacedName = false
+
+            var i = 0
+            while (i < lines.size) {
+                if (!replacedCode && VERSION_CODE_START.containsMatchIn(lines[i])) {
+                    val direct = replaceCodeInLine(lines[i], nextVersionCode)
+                    if (direct != null) {
+                        lines[i] = direct
+                        replacedCode = true
+                    } else {
+                        for (offset in 1..3) {
+                            val idx = i + offset
+                            if (idx >= lines.size || lines[idx].isBlank()) break
+                            val updated = replaceCodeFallbackOnly(lines[idx], nextVersionCode)
+                            if (updated != null) {
+                                lines[idx] = updated
+                                replacedCode = true
+                                break
+                            }
+                        }
+                    }
+                }
+                if (!replacedName && VERSION_NAME_START.containsMatchIn(lines[i])) {
+                    val direct = replaceNameInLine(lines[i], nextVersionName)
+                    if (direct != null) {
+                        lines[i] = direct
+                        replacedName = true
+                    } else {
+                        for (offset in 1..3) {
+                            val idx = i + offset
+                            if (idx >= lines.size || lines[idx].isBlank()) break
+                            val updated = replaceNameFallbackOnly(lines[idx], nextVersionName)
+                            if (updated != null) {
+                                lines[idx] = updated
+                                replacedName = true
+                                break
+                            }
+                        }
+                    }
+                }
+                i++
+            }
+
+            if (!replacedCode || !replacedName) return null
+            return lines.joinToString(lineEnding)
+        }
+
+        fun updateVersionedDownloadUrls(
+            remoteJson: JSONObject,
+            oldVersionName: String,
+            nextVersionName: String
+        ) {
+            val bareNext = nextVersionName.trim().removePrefix("v").removePrefix("V")
+            if (bareNext.isEmpty()) return
+            val taggedNext = "v$bareNext"
+            val bareOld = oldVersionName.trim().removePrefix("v").removePrefix("V")
+
+            for (key in listOf("apkUrl", "downloadUrl")) {
+                if (!remoteJson.has(key) || remoteJson.isNull(key)) continue
+                val originalUrl = remoteJson.optString(key, "").trim()
+                if (originalUrl.isEmpty()) continue
+
+                var updatedUrl = SEMVER_TAG_REGEX.replace(originalUrl, taggedNext)
+                updatedUrl = PATH_SINGLE_V_TAG_REGEX.replace(updatedUrl, taggedNext)
+
+                if (updatedUrl == originalUrl && bareOld.isNotEmpty() && bareOld != bareNext) {
+                    val escapedOld = Regex.escape(bareOld)
+                    val bareSegmentRegex = Regex("""(?<=[/\-_])$escapedOld(?=[/\-_.])""")
+                    updatedUrl = bareSegmentRegex.replace(originalUrl, bareNext)
+                }
+
+                if (updatedUrl != originalUrl) {
+                    remoteJson.put(key, updatedUrl)
+                }
+            }
+        }
+
+        private fun buildStatementWindow(lines: List<String>, startIndex: Int): String {
+            val sb = StringBuilder(lines[startIndex])
+            for (offset in 1..3) {
+                val idx = startIndex + offset
+                if (idx >= lines.size) break
+                val nextLine = lines[idx]
+                if (nextLine.isBlank() || VERSION_CODE_START.containsMatchIn(nextLine) || VERSION_NAME_START.containsMatchIn(nextLine)) {
+                    break
+                }
+                val trimmed = nextLine.trim()
+                if (trimmed.startsWith("?.") || trimmed.startsWith("?:") || trimmed.startsWith(".") || trimmed.startsWith(":")) {
+                    sb.append(' ').append(trimmed)
+                } else {
+                    break
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun extractCodeFromSegment(segment: String): Int? {
+            CODE_DIRECT.find(segment)?.let { return it.groupValues[2].toIntOrNull() }
+            CODE_ELVIS.find(segment)?.let { return it.groupValues[2].toIntOrNull() }
+            CODE_TERNARY.find(segment)?.let { return it.groupValues[2].toIntOrNull() }
+            CODE_FALLBACK_CALL.find(segment)?.let { return it.groupValues[2].toIntOrNull() }
+            return null
+        }
+
+        private fun extractNameFromSegment(segment: String): String? {
+            NAME_DIRECT.find(segment)?.let { return it.groupValues[3] }
+            NAME_ELVIS.find(segment)?.let { return it.groupValues[3] }
+            NAME_TERNARY.find(segment)?.let { return it.groupValues[3] }
+            NAME_FALLBACK_CALL.find(segment)?.let { return it.groupValues[3] }
+            return null
+        }
+
+        private fun replaceCodeInLine(line: String, nextCode: Int): String? {
+            CODE_DIRECT.find(line)?.let { match ->
+                return "${match.groupValues[1]}$nextCode${match.groupValues[3]}"
+            }
+            return replaceCodeFallbackOnly(line, nextCode)
+        }
+
+        private fun replaceCodeFallbackOnly(line: String, nextCode: Int): String? {
+            CODE_ELVIS.find(line)?.let { match ->
+                return "${match.groupValues[1]}$nextCode${match.groupValues[3]}"
+            }
+            CODE_TERNARY.find(line)?.let { match ->
+                return "${match.groupValues[1]}$nextCode${match.groupValues[3]}"
+            }
+            CODE_FALLBACK_CALL.find(line)?.let { match ->
+                return "${match.groupValues[1]}$nextCode${match.groupValues[3]}"
+            }
+            return null
+        }
+
+        private fun replaceNameInLine(line: String, nextName: String): String? {
+            NAME_DIRECT.find(line)?.let { match ->
+                return "${match.groupValues[1]}${match.groupValues[2]}$nextName${match.groupValues[4]}${match.groupValues[5]}"
+            }
+            return replaceNameFallbackOnly(line, nextName)
+        }
+
+        private fun replaceNameFallbackOnly(line: String, nextName: String): String? {
+            NAME_ELVIS.find(line)?.let { match ->
+                return "${match.groupValues[1]}${match.groupValues[2]}$nextName${match.groupValues[4]}${match.groupValues[5]}"
+            }
+            NAME_TERNARY.find(line)?.let { match ->
+                return "${match.groupValues[1]}${match.groupValues[2]}$nextName${match.groupValues[4]}${match.groupValues[5]}"
+            }
+            NAME_FALLBACK_CALL.find(line)?.let { match ->
+                return "${match.groupValues[1]}${match.groupValues[2]}$nextName${match.groupValues[4]}${match.groupValues[5]}"
+            }
+            return null
         }
     }
 

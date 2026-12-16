@@ -343,7 +343,7 @@ private fun DynamicLabEditorDialog(
                     },
                     label = if (mode == LabModuleMode.URL) "Tool URL (https://...)" else "Inline HTML / CSS / JS",
                     placeholder = if (mode == LabModuleMode.URL) {
-                        "https://debnathrahul18182112-lab.github.io/..."
+                        "https://eclipse-lab-dev.github.io/..."
                     } else {
                         "<!doctype html><html><body style='background:#09090B;color:#F4F4F5'>...</body></html>"
                     },

@@ -49,7 +49,7 @@ enum class InstallLaunchOutcome {
 class AppSelfUpdater {
 
     companion object {
-        const val REPO_OWNER = "debnathrahul18182112-lab"
+        const val REPO_OWNER = "eclipse-lab-dev"
         const val REPO_NAME = "Eclipse-Core"
         const val REMOTE_JSON_API_URL =
             "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/contents/remote.json"

@@ -217,7 +217,7 @@ fun FleetDashboardScreen(
                                 color = Zinc100
                             )
                             Text(
-                                text = "debnathrahul18182112-lab.github.io/Hikari-Deck",
+                                text = "eclipse-lab-dev.github.io/Hikari-Deck",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = Zinc400,
                                 maxLines = 1,

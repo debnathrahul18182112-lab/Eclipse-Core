@@ -375,7 +375,7 @@ private fun FirstRunSetupCard(
                         value = owner,
                         onValueChange = { owner = it },
                         label = "Owner",
-                        placeholder = "debnathrahul18182112-lab",
+                        placeholder = "eclipse-lab-dev",
                         monospace = true,
                         modifier = Modifier.testTag("setup_owner_input")
                     )

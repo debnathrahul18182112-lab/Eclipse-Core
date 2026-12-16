@@ -7,7 +7,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-const val HIKARI_DECK_LIVE_URL = "https://debnathrahul18182112-lab.github.io/Hikari-Deck/"
+const val HIKARI_DECK_LIVE_URL = "https://eclipse-lab-dev.github.io/Hikari-Deck/"
 const val DEFAULT_COMMIT_MESSAGE = "Update remote config from Eclipse Core"
 
 enum class NoticeSeverity(val value: String, val label: String) {
@@ -32,7 +32,7 @@ enum class LabModuleMode(val value: String, val label: String) {
 }
 
 data class GitHubRepoSettings(
-    val owner: String = "debnathrahul18182112-lab",
+    val owner: String = "eclipse-lab-dev",
     val controlRepo: String = "Hikari-Deck",
     val configPath: String = "remote-control/apps-config.json",
     val branch: String = "main"

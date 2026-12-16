@@ -269,7 +269,7 @@ fun SettingsScreen(
                 value = owner,
                 onValueChange = { owner = it },
                 label = "GitHub Owner / Org",
-                placeholder = "debnathrahul18182112-lab",
+                placeholder = "eclipse-lab-dev",
                 monospace = true,
                 modifier = Modifier.testTag("settings_owner_input")
             )
@@ -587,7 +587,7 @@ fun SettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .clickable { onOpenUrl("https://github.com/debnathrahul18182112-lab") }
+                    .clickable { onOpenUrl("https://github.com/eclipse-lab-dev") }
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -614,7 +614,7 @@ fun SettingsScreen(
                         )
                         Spacer(Modifier.height(2.dp))
                         Text(
-                            text = "@debnathrahul18182112-lab",
+                            text = "@eclipse-lab-dev",
                             style = MaterialTheme.typography.labelMedium,
                             color = NeonCyan
                         )
